@@ -7,15 +7,19 @@
 // Every update replaces the branch's only commit, so a removed person does not stay in the history.
 import { createHash } from "node:crypto";
 import {
-    ButtonBuilder, ButtonStyle, DiscordAPIError, GuildMember, RESTJSONErrorCodes, type ButtonInteraction, type Client,
-    type Interaction,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, DiscordAPIError, GuildMember, RESTJSONErrorCodes,
+    StringSelectMenuBuilder, type ButtonInteraction, type Client, type Interaction,
 } from "discord.js";
 import { COLOR, COLOR_OK, COLOR_WARN, config } from "./config.js";
-import { getBadges, getState, removeBadge, setBadge, setState } from "./db.js";
+import {
+    getBadge, getBadges, getState, removeBadge, setBadge, setHiddenBadges, setState, type BadgeOwner,
+} from "./db.js";
 import { card, container, linkButton, row, separator, text, v2 } from "./util.js";
 
 const enum Id {
     Get = "badges:get",
+    Choose = "badges:choose",
+    Shown = "badges:shown",
     Remove = "badges:remove",
 }
 
@@ -45,9 +49,10 @@ export function badgesPanel() {
         text([
             "1. Press **Get my badge**.",
             "2. Within an hour or two PhoeCord shows it to everybody, on your profile under *Badges*.",
-            "3. Changed your mind? **Remove it** takes you off the list.",
+            "3. Have more than one? **Choose badges** says which of them people see.",
+            "4. Changed your mind? **Remove it** takes you off the list.",
         ].join("\n")),
-        text("-# Нажми **Get my badge**, и через час-два значок появится в профиле. **Remove it** его убирает."),
+        text("-# Нажми **Get my badge**, и через час-два значок появится в профиле. **Choose badges** выбирает, какие значки видны. **Remove it** убирает все."),
     );
     separator(c);
     const special = SPECIAL.filter(k => roleOf(k)).map(k => `- **${NAMES[k]}**: for <@&${roleOf(k)}>`);
@@ -63,6 +68,7 @@ export function badgesPanel() {
     );
     c.addActionRowComponents(row(
         new ButtonBuilder().setCustomId(Id.Get).setStyle(ButtonStyle.Primary).setLabel("Get my badge").setEmoji("🔥"),
+        new ButtonBuilder().setCustomId(Id.Choose).setStyle(ButtonStyle.Secondary).setLabel("Choose badges"),
         new ButtonBuilder().setCustomId(Id.Remove).setStyle(ButtonStyle.Secondary).setLabel("Remove it"),
         linkButton("Get PhoeCord", `${config.site}/download`),
     ));
@@ -72,17 +78,57 @@ export function badgesPanel() {
 // ---------------------------------------------------------------------------------------------------------------------
 // The buttons
 
+const noBadge = () => card("No badge yet", "Press **Get my badge** first.", COLOR_WARN, [], true);
+
 const rolesOf = (i: ButtonInteraction): string[] =>
     i.member instanceof GuildMember ? [...i.member.roles.cache.keys()] : i.member?.roles ?? [];
 
+const shownOf = (b: BadgeOwner) => b.kinds.filter(k => !b.hidden.includes(k));
+
+/** The person's badges, with a menu for those that show when there is a choice. */
+function ownCard(title: string, owner: BadgeOwner) {
+    const shown = shownOf(owner);
+    const lines = owner.kinds.map(k => `- **${NAMES[k as Kind]}**${shown.includes(k) ? "" : " (hidden)"}`);
+    const c = container(COLOR_OK).addTextDisplayComponents(
+        text(`## ${title}`),
+        text(`Your badges:\n${lines.join("\n")}`),
+        text("PhoeCord users see this on your profile within an hour or two."),
+    );
+    if (owner.kinds.length > 1) {
+        separator(c);
+        c.addTextDisplayComponents(text("Which of them should people see?"));
+        c.addActionRowComponents(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+            new StringSelectMenuBuilder().setCustomId(Id.Shown).setPlaceholder("Pick at least one")
+                .setMinValues(1).setMaxValues(owner.kinds.length)
+                .addOptions(owner.kinds.map(k => ({ value: k, label: NAMES[k as Kind], default: shown.includes(k) }))),
+        ));
+    }
+    return v2(c, true);
+}
+
 export async function handleBadges(i: Interaction): Promise<boolean> {
+    if (i.isStringSelectMenu() && i.customId === Id.Shown) {
+        const owner = getBadge(i.user.id);
+        if (!owner) {
+            await i.reply(noBadge());
+            return true;
+        }
+        setHiddenBadges(i.user.id, owner.kinds.filter(k => !i.values.includes(k)));
+        publishSoon();
+        await i.update({ components: ownCard("Saved", getBadge(i.user.id)!).components });
+        return true;
+    }
     if (!i.isButton()) return false;
+    if (i.customId === Id.Choose) {
+        const owner = getBadge(i.user.id);
+        await i.reply(owner ? ownCard("Your badges", owner) : noBadge());
+        return true;
+    }
     if (i.customId === Id.Get) {
         const kinds = kindsOf(rolesOf(i));
         setBadge(i.user.id, kinds);
         publishSoon();
-        const names = kinds.map(k => `- **${NAMES[k]}**`).join("\n");
-        await i.reply(card("Done", `Your badges:\n${names}\n\nPhoeCord users see them on your profile within an hour or two.`, COLOR_OK, [], true));
+        await i.reply(ownCard("Done", getBadge(i.user.id)!));
         return true;
     }
     if (i.customId === Id.Remove) {
@@ -102,7 +148,9 @@ export async function handleBadges(i: Interaction): Promise<boolean> {
 const keyOf = (userId: string) => createHash("sha256").update(`phoecord-badge:${userId}`).digest("hex").slice(0, 32);
 
 export function badgeList(): string {
-    const users = getBadges().map(b => [keyOf(b.user_id), b.kinds] as const).sort(([a], [b]) => (a < b ? -1 : 1));
+    const users = getBadges().map(b => [keyOf(b.user_id), shownOf(b)] as const)
+        .filter(([, kinds]) => kinds.length)
+        .sort(([a], [b]) => (a < b ? -1 : 1));
     return JSON.stringify({ version: 1, users: Object.fromEntries(users) });
 }
 

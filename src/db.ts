@@ -48,12 +48,27 @@ export const getState = (key: string) =>
 export const setState = (key: string, value: string) =>
     void db.prepare("INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
 
-/** Everybody who asked for a badge, with the badges they have. */
+// Badges a person does not want to show. Kept apart from what they have, so a new one shows by itself.
+if (!db.prepare("PRAGMA table_info(badges)").all().some(c => c.name === "hidden")) {
+    db.exec("ALTER TABLE badges ADD COLUMN hidden TEXT NOT NULL DEFAULT '[]'");
+}
+
+export interface BadgeOwner { user_id: string; kinds: string[]; hidden: string[] }
+interface BadgeRow { user_id: string; kinds: string; hidden: string }
+const badgeOwner = (b: BadgeRow): BadgeOwner =>
+    ({ user_id: b.user_id, kinds: JSON.parse(b.kinds) as string[], hidden: JSON.parse(b.hidden) as string[] });
+
+/** Everybody who asked for a badge, with the badges they have and those they hide. */
 export const getBadges = () =>
-    (db.prepare("SELECT user_id, kinds FROM badges").all() as unknown as { user_id: string; kinds: string }[])
-        .map(b => ({ user_id: b.user_id, kinds: JSON.parse(b.kinds) as string[] }));
+    (db.prepare("SELECT user_id, kinds, hidden FROM badges").all() as unknown as BadgeRow[]).map(badgeOwner);
+export const getBadge = (userId: string): BadgeOwner | undefined => {
+    const b = db.prepare("SELECT user_id, kinds, hidden FROM badges WHERE user_id = ?").get(userId) as BadgeRow | undefined;
+    return b && badgeOwner(b);
+};
+export const setHiddenBadges = (userId: string, hidden: string[]) =>
+    void db.prepare("UPDATE badges SET hidden = ? WHERE user_id = ?").run(JSON.stringify(hidden), userId);
 export const setBadge = (userId: string, kinds: string[]) =>
-    void db.prepare("INSERT INTO badges VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET kinds = excluded.kinds")
+    void db.prepare("INSERT INTO badges (user_id, kinds, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET kinds = excluded.kinds")
         .run(userId, JSON.stringify(kinds), Date.now());
 export const removeBadge = (userId: string) =>
     db.prepare("DELETE FROM badges WHERE user_id = ?").run(userId).changes > 0;
