@@ -38,7 +38,7 @@ cd phoecord-bot && npm ci && npm run build && npm start
 # detach with Ctrl+B, then D;  come back with: tmux attach -t phoecord-bot
 ```
 
-The bot posts its panels (modmail and badges) by itself and updates them at every start. Its status is *idle*, watching *modmail*.
+The bot posts its panels (modmail and badges) by itself, and anew at a start after they changed. Its status is *idle*, watching *modmail*.
 
 ## Configuration
 

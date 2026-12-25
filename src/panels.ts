@@ -1,5 +1,6 @@
 // The panels: one message each, in a channel of its own. At every start the bot finds its message there and
-// updates it, or posts it when it is gone, so there is no command for it.
+// puts a new one in its place when the panel has changed or is gone, so there is no command for it. The message
+// is never edited: Discord would mark it "(edited)".
 import { createHash } from "node:crypto";
 import { DiscordAPIError, RESTJSONErrorCodes, type Client, type Message } from "discord.js";
 import { badgesPanel, BADGES_BUTTON } from "./badges.js";
@@ -40,11 +41,11 @@ async function update(client: Client, panel: Panel) {
     message ??= [...(await channel.messages.fetch({ limit: 100 })).values()].find(m =>
         m.author.id === client.user!.id && JSON.stringify(m.components).includes(`"${panel.button}"`));
 
-    if (!message) message = await channel.send(body);
-    else if (message.id !== savedId || savedHash !== hash) await message.edit({ components: body.components });
-    else return;
-    setState(key, `${message.id}:${hash}`);
-    console.log(`${panel.name} panel: ${message.url}`);
+    if (message && message.id === savedId && savedHash === hash) return;
+    const posted = await channel.send(body);
+    setState(key, `${posted.id}:${hash}`);
+    await message?.delete();
+    console.log(`${panel.name} panel: ${posted.url}`);
 }
 
 export async function updatePanels(client: Client) {

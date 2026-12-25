@@ -28,7 +28,7 @@ the releases channel and the modmail channel.
 Node 22.13 or newer. Copy `.env.example` to `.env` and put the bot's token there; git ignores the
 file. See the [README](../README.md#run-it) for the tmux commands. Slash commands register themselves
 for the server on every start (they appear immediately). The panels in the modmail channel and in #badges are posted
-and updated by the bot itself at every start.
+by the bot itself, and posted anew at a start after they changed.
 
 ## 4. Data
 
