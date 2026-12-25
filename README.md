@@ -13,7 +13,7 @@ Built with discord.js 14 and Components V2. Tickets are private threads, state l
 | 🚫 **Modmail bans** | `/modmail ban @user [reason]` and `/modmail unban @user`, stored per user |
 | ❓ **FAQ** | `/faq` with search over the FAQ from the website |
 | 🛟 **Support** | `/support [user]` and the *Send to support* message menu point someone to the support channel |
-| 🔥 **Badges** | A panel with *Get my badge* and *Remove it*. Whoever presses the first is written into the public list PhoeCord shows badges from; roles add the special ones |
+| 🔥 **Badges** | A panel with *Get my badge*, *Choose badges* and *Remove it*. Whoever presses the first is written into the public list PhoeCord shows badges from; roles add the special ones |
 | 🔨 **Moderation** | `/ban`, `/unban`, `/mute`, `/prune`, `/slowmode`, all logged to the log channel |
 | 🚀 **Releases** | Polls GitHub every 5 minutes and posts new releases of `Nanda070/phoecord` to the releases channel and of `phoecord/phoecord-portable` to the same channel |
 

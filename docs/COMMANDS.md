@@ -43,7 +43,8 @@ Opened, claimed and closed tickets are written to the log channel. There are no 
 
 ## Badges
 
-The panel is in #badges, the bot keeps it there by itself. *Get my badge* puts the person on the public list, with the special badges of their roles. *Remove it* takes them off.
+The panel is in #badges, the bot keeps it there by itself. *Get my badge* puts the person on the public list, with the special badges of their roles. *Choose badges*
+picks which of their badges people see; a hidden one is not on the list. *Remove it* takes them off.
 The list is published within about a minute; PhoeCord reads it once an hour.
 
 ## Moderation (staff only)
