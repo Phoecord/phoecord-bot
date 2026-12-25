@@ -48,7 +48,7 @@ export function badgesPanel() {
         text("## How it works"),
         text([
             "1. Press **Get my badge**.",
-            "2. Within an hour or two PhoeCord shows it to everybody, on your profile under *Badges*.",
+            "2. Within an hour or two PhoeCord shows it to everybody, on your profile, next to Discord's own badges.",
             "3. Have more than one? **Choose badges** says which of them people see.",
             "4. Changed your mind? **Remove it** takes you off the list.",
         ].join("\n")),
