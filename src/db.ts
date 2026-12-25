@@ -1,0 +1,79 @@
+import { mkdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
+mkdirSync("data", { recursive: true });
+export const db = new DatabaseSync("data/bot.sqlite3");
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS modmail_bans (
+    user_id      TEXT PRIMARY KEY,
+    reason       TEXT,
+    moderator_id TEXT NOT NULL,
+    created_at   INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tickets (
+    thread_id    TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL,
+    reason       TEXT NOT NULL,
+    message      TEXT NOT NULL,
+    attachments  TEXT NOT NULL DEFAULT '[]',
+    claimed_by   TEXT,
+    closed       INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS state (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS badges (
+    user_id    TEXT PRIMARY KEY,
+    kinds      TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+`);
+
+export interface Ticket {
+    thread_id: string;
+    user_id: string;
+    reason: string;
+    message: string;
+    attachments: string;
+    claimed_by: string | null;
+    closed: number;
+    created_at: number;
+}
+
+export const getState = (key: string) =>
+    (db.prepare("SELECT value FROM state WHERE key = ?").get(key) as { value: string } | undefined)?.value;
+export const setState = (key: string, value: string) =>
+    void db.prepare("INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+
+/** Everybody who asked for a badge, with the badges they have. */
+export const getBadges = () =>
+    (db.prepare("SELECT user_id, kinds FROM badges").all() as unknown as { user_id: string; kinds: string }[])
+        .map(b => ({ user_id: b.user_id, kinds: JSON.parse(b.kinds) as string[] }));
+export const setBadge = (userId: string, kinds: string[]) =>
+    void db.prepare("INSERT INTO badges VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET kinds = excluded.kinds")
+        .run(userId, JSON.stringify(kinds), Date.now());
+export const removeBadge = (userId: string) =>
+    db.prepare("DELETE FROM badges WHERE user_id = ?").run(userId).changes > 0;
+
+export const getBan = (userId: string) =>
+    db.prepare("SELECT * FROM modmail_bans WHERE user_id = ?").get(userId) as
+        { user_id: string; reason: string | null; moderator_id: string; created_at: number } | undefined;
+export const addBan = (userId: string, reason: string | null, moderatorId: string) =>
+    void db.prepare("INSERT OR REPLACE INTO modmail_bans VALUES (?, ?, ?, ?)").run(userId, reason, moderatorId, Date.now());
+export const removeBan = (userId: string) =>
+    db.prepare("DELETE FROM modmail_bans WHERE user_id = ?").run(userId).changes > 0;
+
+export const getTicket = (threadId: string) =>
+    db.prepare("SELECT * FROM tickets WHERE thread_id = ?").get(threadId) as Ticket | undefined;
+export const getOpenTicketsOf = (userId: string) =>
+    db.prepare("SELECT * FROM tickets WHERE user_id = ? AND closed = 0").all(userId) as unknown as Ticket[];
+export const insertTicket = (t: Pick<Ticket, "thread_id" | "user_id" | "reason" | "message" | "attachments">) =>
+    void db.prepare("INSERT INTO tickets (thread_id, user_id, reason, message, attachments, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(t.thread_id, t.user_id, t.reason, t.message, t.attachments, Date.now());
+export const claimTicket = (threadId: string, modId: string) =>
+    void db.prepare("UPDATE tickets SET claimed_by = ? WHERE thread_id = ?").run(modId, threadId);
+export const closeTicket = (threadId: string) =>
+    void db.prepare("UPDATE tickets SET closed = 1 WHERE thread_id = ?").run(threadId);

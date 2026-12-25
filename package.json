@@ -1,0 +1,25 @@
+{
+  "name": "phoecord-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Modmail and support bot for the PhoeCord Discord server",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "dev": "tsc && node --env-file-if-exists=.env dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "faq:sync": "node scripts/sync-faq.mjs"
+  },
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "discord.js": "^14.28.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
