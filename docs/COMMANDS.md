@@ -53,7 +53,7 @@ The panel is in #plugins, the bot keeps it there by itself. The list is `plugins
 
 | Button | What |
 |:---|:---|
-| *Add a plugin* | Takes a link: a GitHub repository with a release, one `.zip` or `.js` file of a release, or a raw `.json` list of up to 10 plugins. The bot reads the packages, shows what it found, and after *Send it* opens a pull request |
+| *Add a plugin* | Takes a link: a GitHub repository with a release (all the packages in it, up to 10), one `.zip` or `.js` file of a release, or a raw `.json` list of up to 10 plugins. The bot reads the packages, shows what it found, and after *Send it* opens a pull request |
 | *Make it built-in* | For the person who sent the plugin in, a week after it got into the catalog and once its version is checked: opens an issue where the repository's owner has to agree |
 
 - **#plugin-reviews** (the team only) gets a card for each pull request and each such issue, with a thread under it. Merging is done on GitHub, by a person who read the code; `"checked": true` is added in the pull request.

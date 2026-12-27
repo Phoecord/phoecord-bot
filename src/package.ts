@@ -227,8 +227,8 @@ async function fromFile(repo: string, url: string): Promise<Found> {
 
 interface Release { assets: { name: string; browser_download_url: string }[] }
 
-/** The one package of a repository's latest release. `id` helps to choose among several. */
-export async function latest(repo: string, headers: Record<string, string>, id?: string): Promise<Found> {
+/** The packages of a repository's latest release; of several, with `id`, those whose file is named after it. */
+export async function latest(repo: string, headers: Record<string, string>, id?: string): Promise<Found[]> {
     let release: Release;
     try {
         release = JSON.parse(new TextDecoder().decode(
@@ -240,18 +240,33 @@ export async function latest(repo: string, headers: Record<string, string>, id?:
     let files = release.assets.filter(a => /\.(zip|js)$/.test(a.name));
     if (files.length > 1 && id) files = files.filter(a => a.name.startsWith(id));
     if (!files.length) throw new Problem("The latest release has no `.zip` or `.js` file. Put your plugin into the release as one.");
-    if (files.length > 1) throw new Problem("The latest release has several packages. Send me the link to the file itself.");
-    const link = readLink(files[0]!.browser_download_url);
-    if (link.kind !== "file") throw new Problem("The release's file has a name I can't use: letters, digits, `.`, `_` and `-` only.");
-    return fromFile(link.repo, link.url);
+    if (files.length > MOST) throw new Problem(`The latest release has more than ${MOST} packages. Send me the links to the files, one by one.`);
+    const out: Found[] = [];
+    for (const f of files) {
+        try {
+            const link = readLink(f.browser_download_url);
+            if (link.kind !== "file") throw new Problem("the file has a name I can't use: letters, digits, `.`, `_` and `-` only.");
+            out.push(await fromFile(link.repo, link.url));
+        } catch (err) {
+            if (err instanceof Problem && files.length > 1) throw new Problem(`\`${clean(f.name, 80).replace(/`/g, "")}\`: ${err.message}`);
+            throw err;
+        }
+    }
+    return noDoubles(out);
 }
 
 const MOST = 10;
 
+function noDoubles(found: Found[]): Found[] {
+    const twice = found.find((f, n) => found.findIndex(g => g.entry.id === f.entry.id) !== n);
+    if (twice) throw new Problem(`\`${twice.entry.id}\` is there twice.`);
+    return found;
+}
+
 /** Every plugin behind the link. A list's own words count for nothing: each package is read anew. */
 export async function inspect(input: string, headers: Record<string, string>): Promise<Found[]> {
     const link = readLink(input);
-    if (link.kind === "repo") return [await latest(link.repo, headers)];
+    if (link.kind === "repo") return latest(link.repo, headers);
     if (link.kind === "file") return [await fromFile(link.repo, link.url)];
     let list: { plugins?: unknown };
     try {
@@ -274,9 +289,7 @@ export async function inspect(input: string, headers: Record<string, string>): P
             throw err;
         }
     }
-    const twice = out.find((f, n) => out.findIndex(g => g.entry.id === f.entry.id) !== n);
-    if (twice) throw new Problem(`\`${twice.entry.id}\` is in the list twice.`);
-    return out;
+    return noDoubles(out);
 }
 
 /** Whether version `a` comes after `b`. A version with `-` comes before the same one without. */

@@ -627,8 +627,8 @@ async function findUpdates(client: Client) {
     if (!config.catalog.githubToken) return;
     for (const e of (await list()).plugins) {
         try {
-            const found = await latest(e.repo, api(), e.id);
-            if (found.entry.id !== e.id || !isNewer(found.entry.version, e.version)) continue;
+            const found = (await latest(e.repo, api(), e.id)).find(f => f.entry.id === e.id);
+            if (!found || !isNewer(found.entry.version, e.version)) continue;
             const pull = await openPull([found.entry]);
             if (pull) await callReviewers(client, [found], pull, "its new release on GitHub");
         } catch (err) {

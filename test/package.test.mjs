@@ -87,3 +87,15 @@ test("a list: every plugin is read anew", async () => {
     await assert.rejects(play({ [link]: "[" }, link), /not valid JSON/);
     await assert.rejects(play({ [link]: "null" }, link), /no plugins/);
 });
+
+test("a release with several plugins brings all of them", async () => {
+    const at = n => `https://github.com/you/hello/releases/download/v1/${n}.zip`;
+    const named = id => zip({ "plugin.toml": TOML.replace('"hello"', `"${id}"`), "plugin.wasm": "x" });
+    const answers = {
+        "https://api.github.com/repos/you/hello/releases/latest": JSON.stringify({ assets: ["one", "two"].map(n => ({ name: `${n}.zip`, browser_download_url: at(n) })) }),
+        [at("one")]: named("one"), [at("two")]: named("two"),
+    };
+    assert.deepEqual((await play(answers, "https://github.com/you/hello")).map(f => f.entry.id), ["one", "two"]);
+    await assert.rejects(play({ ...answers, [at("two")]: "broken" }, "https://github.com/you/hello"), /`two\.zip`: .*not a zip/);
+    await assert.rejects(play({ ...answers, [at("two")]: named("one") }, "https://github.com/you/hello"), /twice/);
+});
