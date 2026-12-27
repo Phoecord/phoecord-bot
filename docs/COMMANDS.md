@@ -57,7 +57,8 @@ The panel is in #plugins, the bot keeps it there by itself. The list is `plugins
 | *Make it built-in* | For the person who sent the plugin in, a week after it got into the catalog and once its version is checked: opens an issue where the repository's owner has to agree |
 
 - **#plugin-reviews** (the team only) gets a card for each pull request and each such issue, with a thread under it. Merging is done on GitHub, by a person who read the code; `"checked": true` is added in the pull request.
-- **#unofficial-plugins** gets a post for each plugin of the list, with the sender and the reviewers mentioned. It is updated for a new version. The list is looked at every 5 minutes.
+- **#unofficial-plugins** gets a post for each plugin as soon as it is sent in, with the sender and the reviewers mentioned. Its tag says *Waiting for review*, *In the catalog* or *Not accepted*.
+- **The decision.** When the pull request is merged or closed, the bot writes the answer into the thread in #plugin-reviews and into the plugin's post, within about 5 minutes. The reason is the last comment of the team on the pull request, so write one before closing. The same goes for a *built-in* issue: closed as completed is a yes, as not planned a no. The team's thread is closed after it, and so is the post of a plugin that was not accepted.
 - **New versions** are looked for in the plugins' releases every 6 hours and come as pull requests.
 - Whoever is banned from modmail can't send plugins. Five of a person's plugins can wait at a time.
 

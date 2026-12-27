@@ -121,21 +121,49 @@ export const addSubmission = (s: Submission) =>
         .run(s.plugin_id, s.version, s.user_id, s.pull, Date.now());
 export const getOpenSubmissions = () =>
     db.prepare("SELECT plugin_id, version, user_id, pull FROM submissions WHERE state = 'open' ORDER BY pull").all() as unknown as Submission[];
+// Added after the first version: who sent the plugin a post is about, and what the decision on an issue needs.
+const addColumn = (table: string, column: string, type: string) => {
+    if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+};
+addColumn("plugin_posts", "sender", "TEXT");
+addColumn("builtin_requests", "team_thread", "TEXT");
+addColumn("builtin_requests", "open", "INTEGER NOT NULL DEFAULT 1");
+db.exec(`CREATE TABLE IF NOT EXISTS reviews (
+    pull        INTEGER PRIMARY KEY,
+    plugins     TEXT NOT NULL,
+    team_thread TEXT
+)`);
+
+/** A pull request without a decision yet, with its thread in #plugin-reviews. */
+export interface Review { pull: number; plugins: { id: string; version: string }[]; team_thread: string | null }
+export const addReview = (r: Review) =>
+    void db.prepare("INSERT OR REPLACE INTO reviews VALUES (?, ?, ?)").run(r.pull, JSON.stringify(r.plugins), r.team_thread);
+export const getReviews = (): Review[] =>
+    (db.prepare("SELECT * FROM reviews ORDER BY pull").all() as unknown as (Omit<Review, "plugins"> & { plugins: string })[])
+        .map(r => ({ ...r, plugins: JSON.parse(r.plugins) as Review["plugins"] }));
+export const removeReview = (pull: number) => void db.prepare("DELETE FROM reviews WHERE pull = ?").run(pull);
+
 export const closeSubmissions = (pull: number, state: "merged" | "refused") =>
     void db.prepare("UPDATE submissions SET state = ? WHERE pull = ?").run(state, pull);
 /** Whose submission brought the plugin into the catalog: a refused one, by anybody, does not count. */
 export const getSender = (pluginId: string) =>
     (db.prepare("SELECT user_id FROM submissions WHERE plugin_id = ? AND state = 'merged' ORDER BY created_at LIMIT 1").get(pluginId) as { user_id: string } | undefined)?.user_id;
 
-export interface PluginPost { plugin_id: string; thread_id: string; version: string; checked: number; listed_at: number }
+/** A plugin's post in the forum. `listed_at` is 0 while the plugin is not in the catalog. */
+export interface PluginPost { plugin_id: string; thread_id: string; version: string; checked: number; listed_at: number; sender: string | null }
 export const getPluginPosts = () => db.prepare("SELECT * FROM plugin_posts").all() as unknown as PluginPost[];
 export const setPluginPost = (p: PluginPost) =>
-    void db.prepare("INSERT OR REPLACE INTO plugin_posts (plugin_id, thread_id, version, checked, listed_at) VALUES (?, ?, ?, ?, ?)")
-        .run(p.plugin_id, p.thread_id, p.version, p.checked, p.listed_at);
+    void db.prepare("INSERT OR REPLACE INTO plugin_posts (plugin_id, thread_id, version, checked, listed_at, sender) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(p.plugin_id, p.thread_id, p.version, p.checked, p.listed_at, p.sender);
 export const removePluginPost = (pluginId: string) => void db.prepare("DELETE FROM plugin_posts WHERE plugin_id = ?").run(pluginId);
 
 /** The issue in which an author asks to have the plugin built into PhoeCord; one per plugin. */
 export const getBuiltinRequest = (pluginId: string) =>
     (db.prepare("SELECT issue_url FROM builtin_requests WHERE plugin_id = ?").get(pluginId) as { issue_url: string } | undefined)?.issue_url;
-export const addBuiltinRequest = (pluginId: string, userId: string, issueUrl: string) =>
-    void db.prepare("INSERT INTO builtin_requests VALUES (?, ?, ?, ?)").run(pluginId, userId, issueUrl, Date.now());
+export const addBuiltinRequest = (pluginId: string, userId: string, issueUrl: string, teamThread: string | null) =>
+    void db.prepare("INSERT INTO builtin_requests (plugin_id, user_id, issue_url, created_at, team_thread) VALUES (?, ?, ?, ?, ?)")
+        .run(pluginId, userId, issueUrl, Date.now(), teamThread);
+export const getOpenBuiltinRequests = () =>
+    db.prepare("SELECT plugin_id, user_id, issue_url, team_thread FROM builtin_requests WHERE open = 1").all() as unknown as
+        { plugin_id: string; user_id: string; issue_url: string; team_thread: string | null }[];
+export const closeBuiltinRequest = (pluginId: string) => void db.prepare("UPDATE builtin_requests SET open = 0 WHERE plugin_id = ?").run(pluginId);
