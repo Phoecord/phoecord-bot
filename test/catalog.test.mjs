@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ChannelType } from "discord.js";
 import { test } from "node:test";
 
+process.env.CATALOG_GITHUB_TOKEN = "test";
 process.chdir(mkdtempSync(join(tmpdir(), "phoecord-bot-")));
 const db = await import("../dist/db.js");
-const { catalogPanel, handleCatalog, post, withEntries } = await import("../dist/catalog.js");
+const { catalogPanel, decide, handleCatalog, post, updatePosts, withEntries } = await import("../dist/catalog.js");
 
 const DAY = 24 * 60 * 60 * 1000;
 const entry = {
@@ -19,7 +21,7 @@ const entry = {
 async function press(user, customId, values) {
     const said = [];
     const say = async b => { said.push(JSON.stringify(b)); };
-    const channel = { isSendable: () => true, send: async b => { await say(b); return { startThread: say }; } };
+    const channel = { isSendable: () => true, send: async b => { await say(b); return { startThread: async t => { await say(t); return { id: "77" }; } }; } };
     await handleCatalog({
         user: { id: user }, customId, values, client: { channels: { fetch: async () => channel } },
         isModalSubmit: () => false, isButton: () => !values, isStringSelectMenu: () => !!values,
@@ -35,7 +37,7 @@ test("built-in: only the sender's own plugin, checked, after a week, once", asyn
     db.closeSubmissions(1, "refused");
     db.addSubmission({ plugin_id: "hello", version: "1.0.0", user_id: "1", pull: 2 });
     db.closeSubmissions(2, "merged");
-    const listed = { plugin_id: "hello", thread_id: "5", version: "1.0.0", checked: 1 };
+    const listed = { plugin_id: "hello", thread_id: "5", version: "1.0.0", checked: 1, sender: "1" };
     db.setPluginPost({ ...listed, listed_at: Date.now() - 6 * DAY });
     assert.match(await press("1", "catalog:builtin"), /Not yet.*after a week/s);
     assert.match(await press("9", "catalog:builtin"), /Nothing in the catalog yet/, "a refused submission makes nobody the author");
@@ -70,7 +72,7 @@ test("built-in: only the sender's own plugin, checked, after a week, once", asyn
 });
 
 test("a stranger's text makes no link and calls nobody", () => {
-    const body = post(entry, "1");
+    const body = post(entry, "1", "listed");
     const words = JSON.stringify(body.components[0].toJSON());
     assert.ok(!words.includes("](https://evil.com)"), words);
     assert.deepEqual(body.allowedMentions.parse, []);
@@ -89,4 +91,80 @@ test("the panel fits into a message", () => {
     const walk = c => { n += c.content?.length ?? 0; (c.components ?? []).forEach(walk); };
     walk(catalogPanel().components[0].toJSON());
     assert.ok(n < 4000, String(n));
+});
+
+/** A Discord where channels and threads remember what was written. */
+function discord() {
+    const threads = new Map();
+    const make = first => {
+        const t = {
+            id: String(threads.size + 100), archived: false, said: [], tags: first.appliedTags, first: JSON.stringify(first.message ?? {}),
+            isThread: () => true, send: async b => { t.archived = false; t.said.push(b); },
+            setArchived: async v => { t.archived = v; }, setAppliedTags: async v => { t.tags = v; },
+            fetchStarterMessage: async () => ({ edit: async b => { t.first = JSON.stringify(b); } }),
+        };
+        threads.set(t.id, t);
+        return t;
+    };
+    const forum = { type: ChannelType.GuildForum, isThread: () => false, threads: { create: async o => make(o) } };
+    const team = { isThread: () => false, isSendable: () => true, send: async () => ({ startThread: async () => make({}) }) };
+    return { threads, client: { channels: { fetch: async id => threads.get(id) ?? (id === "1575710233802571898" ? forum : team) } } };
+}
+
+test("a decision comes with its reason to the team's thread and to the plugin's post", async () => {
+    const { threads, client } = discord();
+    const { config } = await import("../dist/config.js");
+    const e = { ...entry, id: "fresh", name: "Fresh" };
+    const team = await (await client.channels.fetch("team")).send().then(m => m.startThread());
+    const forum = await (await client.channels.fetch("1575710233802571898")).threads.create({ message: post(e, "5", "waiting"), appliedTags: [] });
+    db.addSubmission({ plugin_id: "fresh", version: "1.0.0", user_id: "5", pull: 7 });
+    db.addReview({ pull: 7, plugins: [{ id: "fresh", version: "1.0.0" }], team_thread: team.id });
+    db.setPluginPost({ plugin_id: "fresh", thread_id: forum.id, version: "1.0.0", checked: 0, listed_at: 0, sender: "5" });
+
+    const real = globalThis.fetch;
+    let issue = { state: "open" };
+    let plugins = [];
+    globalThis.fetch = async url => Response.json(
+        String(url).includes("raw.githubusercontent.com") ? { schema: 1, plugins }
+            : String(url).includes("/comments") ? [
+                { body: "It sends your token away.", author_association: "OWNER", user: { login: "boss" } },
+                { body: "No, take it!", author_association: "NONE", user: { login: "stranger" } },
+            ] : issue);
+    const saidIn = t => JSON.stringify(t.said);
+    try {
+        await decide(client);
+        assert.equal(team.said.length + forum.said.length, 0, "an open one has no decision");
+        assert.match(await press("6", "catalog:builtin"), /Nothing in the catalog yet/);
+        assert.match(await press("5", "catalog:builtin"), /Nothing in the catalog yet/, "waiting is not in the catalog");
+
+        issue = { state: "closed", closed_by: { login: "boss" }, html_url: "https://github.com/x/pull/7", pull_request: { merged_at: null } };
+        await decide(client);
+        for (const t of [team, forum]) {
+            assert.match(saidIn(t), /ot accepted/);
+            assert.match(saidIn(t), /sends your token away/);
+            assert.doesNotMatch(saidIn(t), /take it/);
+            assert.ok(t.archived);
+        }
+        assert.match(saidIn(forum), /<@5>/);
+        assert.deepEqual(forum.said[0].allowedMentions, { parse: [], users: ["5"] });
+        assert.deepEqual(forum.tags, [config.catalog.tags.plugin, config.catalog.tags.refused]);
+        await decide(client);
+        assert.equal(forum.said.length, 1, "said once");
+
+        // The next version is accepted: the same post gets the answer, then the install line.
+        db.addSubmission({ plugin_id: "fresh", version: "1.0.1", user_id: "5", pull: 8 });
+        db.addReview({ pull: 8, plugins: [{ id: "fresh", version: "1.0.1" }], team_thread: team.id });
+        issue = { ...issue, pull_request: { merged_at: "today" } };
+        await decide(client);
+        assert.match(saidIn(forum), /1\.0\.1 is accepted/);
+        plugins = [{ ...e, version: "1.0.1", checked: true }];
+        await updatePosts(client);
+        assert.match(forum.first, /phoecord install fresh/);
+        assert.match(forum.first, /checked by PhoeCord/);
+        assert.deepEqual(forum.tags, [config.catalog.tags.plugin, config.catalog.tags.listed]);
+        assert.equal(db.getPluginPosts().filter(p => p.plugin_id === "fresh").length, 1);
+        assert.ok(!forum.archived);
+    } finally {
+        globalThis.fetch = real;
+    }
 });

@@ -10,8 +10,9 @@ import {
 } from "discord.js";
 import { COLOR, COLOR_BAD, COLOR_OK, COLOR_WARN, config } from "./config.js";
 import {
-    addBuiltinRequest, addSubmission, closeSubmissions, getBan, getBuiltinRequest, getOpenSubmissions, getPluginPosts, getSender,
-    removePluginPost, setPluginPost,
+    addBuiltinRequest, addReview, addSubmission, closeBuiltinRequest, closeSubmissions, getBan, getBuiltinRequest,
+    getOpenBuiltinRequests, getOpenSubmissions, getPluginPosts, getReviews, getSender, removePluginPost, removeReview,
+    setPluginPost, type PluginPost, type Review,
 } from "./db.js";
 import { clean, inspect, isNewer, latest, Problem, RISKY, type Entry, type Found } from "./package.js";
 import { card, clip, container, linkButton, row, separator, text, v2 } from "./util.js";
@@ -62,9 +63,9 @@ export function catalogPanel() {
             "1. Put the plugin's code on GitHub and its `.zip` or `.js` file into a **release** there.",
             "2. Press **Add a plugin** and paste the link to the repository.",
             "3. I read the package and show you what I found. Press **Send it** if it is right.",
-            "4. Somebody of the team reads the code. After that the plugin is in the catalog and gets its own post in <#" + config.channels.pluginSubmissions + ">.",
+            "4. Your plugin gets a post in <#" + config.channels.pluginSubmissions + ">. Somebody of the team reads the code, and the answer comes there.",
         ].join("\n")),
-        text("-# Выложи код и файл плагина в релиз на GitHub, нажми **Add a plugin** и вставь ссылку. Мы прочитаем код, и плагин появится в каталоге."),
+        text("-# Выложи код и файл плагина в релиз на GitHub, нажми **Add a plugin** и вставь ссылку. Мы прочитаем код, ответ придёт в пост плагина на форуме."),
     );
     separator(c);
     c.addTextDisplayComponents(
@@ -139,7 +140,9 @@ async function read(i: ModalSubmitInteraction) {
     try {
         const found = await inspect(i.fields.getTextInputValue("link"), api());
         const { plugins } = await list();
+        const waiting = getOpenSubmissions();
         for (const { entry } of found) {
+            if (waiting.some(s => s.plugin_id === entry.id && s.user_id !== i.user.id)) throw new Problem(`Somebody else has sent in \`${entry.id}\`, and it waits for its review.`);
             const there = plugins.find(p => p.id === entry.id);
             if (!there) continue;
             if (there.repo.toLowerCase() !== entry.repo.toLowerCase()) throw new Problem(`The id \`${entry.id}\` belongs to another plugin of the catalog. Give yours a different one.`);
@@ -151,7 +154,7 @@ async function read(i: ModalSubmitInteraction) {
             text(clip(found.map(describe).join("\n"), 3400)),
         );
         separator(c);
-        c.addTextDisplayComponents(text("-# The link, the texts and the rights become public on GitHub. Your Discord name does not, but the post in the forum mentions you."));
+        c.addTextDisplayComponents(text("-# The link, the texts and the rights become public on GitHub. Your Discord name does not, but the plugin's post in our forum mentions you."));
         c.addActionRowComponents(row(
             new ButtonBuilder().setCustomId(Id.Send).setStyle(ButtonStyle.Success).setLabel("Send it"),
             new ButtonBuilder().setCustomId(Id.Cancel).setStyle(ButtonStyle.Secondary).setLabel("Not yet"),
@@ -180,8 +183,11 @@ async function send(i: ButtonInteraction) {
         const pull = await openPull(draft.found.map(f => f.entry));
         if (!pull) return void await i.editReply({ components: card("It is waiting already", "This version was sent in before. Somebody will read it.", COLOR_WARN).components });
         for (const { entry } of draft.found) addSubmission({ plugin_id: entry.id, version: entry.version, user_id: i.user.id, pull: pull.number });
-        await i.editReply({ components: card("Thank you", `It waits for its review: ${pull.html_url}\nYou get a mention in <#${config.channels.pluginSubmissions}> when it is in the catalog.`, COLOR_OK).components });
+        await i.editReply({ components: card("Thank you", `It waits for its review: ${pull.html_url}\nThe answer comes to its post in <#${config.channels.pluginSubmissions}>, with a mention.`, COLOR_OK).components });
         await callReviewers(i.client, draft.found, pull, `<@${i.user.id}>`);
+        for (const { entry } of draft.found) {
+            await openPost(i.client, entry, i.user.id).catch(err => console.error(`catalog: no post for ${entry.id}:`, err));
+        }
     } catch (err) {
         console.error("catalog: not sent:", err);
         await i.editReply({ components: card("That did not work", "The plugin was not sent. Try again later; if it stays like this, tell us in <#" + config.channels.support + ">.", COLOR_BAD).components });
@@ -236,16 +242,24 @@ async function callReviewers(client: Client, found: Found[], pull: Pull, from: s
     if (risky.length) c.addTextDisplayComponents(text(`**Read this one closely:** ${risky.map(r => `it ${MEANING[r]}`).join(", ")}.`));
     c.addTextDisplayComponents(text(config.catalog.reviewers.map(r => `<@${r}>`).join(" ")));
     c.addActionRowComponents(row(linkButton("Pull request", pull.html_url), linkButton("Source", found[0]!.entry.repo)));
-    await tellTeam(client, `Review: ${found.map(f => `${f.entry.id} ${f.entry.version}`).join(", ")}`, c);
+    const thread = await tellTeam(client, `Review: ${found.map(f => `${f.entry.id} ${f.entry.version}`).join(", ")}`, c);
+    addReview({ pull: pull.number, plugins: found.map(f => ({ id: f.entry.id, version: f.entry.version })), team_thread: thread });
 }
 
-/** A card in #plugin-reviews, with a thread under it to talk about this one plugin. */
-async function tellTeam(client: Client, title: string, c: ReturnType<typeof container>) {
+/** A card in #plugin-reviews, with a thread under it to talk about this one plugin; the thread's id. */
+async function tellTeam(client: Client, title: string, c: ReturnType<typeof container>): Promise<string | null> {
     const ch = await client.channels.fetch(config.channels.reviews).catch(() => null);
-    if (!ch?.isSendable()) return console.error("catalog: I can't write in the reviews channel");
-    await ch.send({ ...v2(c), allowedMentions: { parse: [], users: [...config.catalog.reviewers] } })
+    if (!ch?.isSendable()) {
+        console.error("catalog: I can't write in the reviews channel");
+        return null;
+    }
+    return await ch.send({ ...v2(c), allowedMentions: { parse: [], users: [...config.catalog.reviewers] } })
         .then(m => m.startThread({ name: clean(title, 100), autoArchiveDuration: 10080 }))
-        .catch(err => console.error("catalog: the team not told:", err));
+        .then(t => t.id)
+        .catch(err => {
+            console.error("catalog: the team not told:", err);
+            return null;
+        });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -253,7 +267,7 @@ async function tellTeam(client: Client, title: string, c: ReturnType<typeof cont
 
 /** The person's plugins in the catalog, and why one can't be asked for yet. */
 function ownPlugins(userId: string) {
-    return getPluginPosts().filter(p => getSender(p.plugin_id) === userId).map(p => {
+    return getPluginPosts().filter(p => p.listed_at && getSender(p.plugin_id) === userId).map(p => {
         const from = p.listed_at + config.catalog.builtinAfterMs;
         const issue = getBuiltinRequest(p.plugin_id);
         const wait = issue ? `asked already: ${issue}`
@@ -323,7 +337,6 @@ async function ask(i: ButtonInteraction, id: string) {
 - [ ] Nothing built in does the same.
 `,
         });
-        addBuiltinRequest(id, i.user.id, issue.html_url);
         await i.editReply({ components: card("The team knows", `Now say on GitHub that you agree: ${issue.html_url}`, COLOR_OK).components });
         const c = container(COLOR).addTextDisplayComponents(
             text("## An author wants a plugin built in"),
@@ -332,7 +345,7 @@ async function ask(i: ButtonInteraction, id: string) {
             text(config.catalog.reviewers.map(r => `<@${r}>`).join(" ")),
         );
         c.addActionRowComponents(row(linkButton("Issue", issue.html_url), linkButton("Source", e.repo)));
-        await tellTeam(i.client, `Built-in: ${e.id}`, c);
+        addBuiltinRequest(id, i.user.id, issue.html_url, await tellTeam(i.client, `Built-in: ${e.id}`, c));
     } catch (err) {
         console.error("catalog: built-in not asked:", err);
         await i.editReply({ components: card("That did not work", "Nothing was sent. Try again later.", COLOR_BAD).components });
@@ -431,27 +444,90 @@ Sent in through PhoeCord's Discord. Before the merge:
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// What was merged: the posts in the forum
+// The posts in the forum
 
-export function post(e: Entry, sender: string | undefined) {
-    const c = container(COLOR).addTextDisplayComponents(
+type State = "waiting" | "listed" | "refused";
+
+export function post(e: Entry, sender: string | null, state: Exclude<State, "refused">) {
+    const what = state === "waiting" ? "sent in for review" : e.checked ? "checked by PhoeCord" : "not checked by PhoeCord";
+    const c = container(state === "listed" ? COLOR_OK : COLOR_WARN).addTextDisplayComponents(
         text(`# ${safe(e.name)}`),
         text(safe(e.description)),
-        text(`-# Version ${e.version} · by ${safe(e.author)} · ${e.checked ? "checked by PhoeCord" : "not checked by PhoeCord"}`),
+        text(`-# Version ${e.version} · by ${safe(e.author)} · ${what}`),
     );
     separator(c);
     c.addTextDisplayComponents(text(`**What it asks for**\n${rightsOf(e)}`));
     separator(c);
+    const people = [...new Set([...(sender ? [sender] : []), ...config.catalog.reviewers])];
     c.addTextDisplayComponents(
-        text(`**Install:** the PhoeCord window, tab **Plugins**, **Catalog**, or \`phoecord install ${e.id}\`.`),
-        text("Questions and bugs of this plugin go right here."),
-        text(`-# ${[...new Set([...(sender ? [sender] : []), ...config.catalog.reviewers])].map(u => `<@${u}>`).join(" ")}`),
+        text(state === "listed"
+            ? `**Install:** the PhoeCord window, tab **Plugins**, **Catalog**, or \`phoecord install ${e.id}\`.\nQuestions and bugs of this plugin go right here.`
+            : "It gets into the catalog after somebody of the team has read its code. The answer comes here."),
+        text(`-# ${people.map(u => `<@${u}>`).join(" ")}`),
     );
-    c.addActionRowComponents(row(linkButton("Source", e.repo), linkButton("Download", e.download), linkButton("The catalog", REPO_URL)));
-    return { ...v2(c), allowedMentions: { parse: [] as never[], users: [...new Set([...(sender ? [sender] : []), ...config.catalog.reviewers])] } };
+    c.addActionRowComponents(row(
+        linkButton("Source", e.repo),
+        ...(state === "listed" ? [linkButton("Download", e.download)] : []),
+        linkButton("The catalog", REPO_URL),
+    ));
+    return { ...v2(c), allowedMentions: { parse: [] as never[], users: people } };
 }
 
-async function updatePosts(client: Client) {
+const tagsOf = (state: State) => [config.catalog.tags.plugin, config.catalog.tags[state]];
+
+const threadOf = async (client: Client, id: string | null) => {
+    const ch = id ? await client.channels.fetch(id).catch(() => null) : null;
+    return ch?.isThread() ? ch : undefined;
+};
+
+async function createPost(client: Client, e: Entry, sender: string | null, state: Exclude<State, "refused">): Promise<string> {
+    const forum = await client.channels.fetch(config.channels.pluginSubmissions);
+    if (forum?.type !== ChannelType.GuildForum) throw new Error("the forum is not there");
+    const thread = await forum.threads.create({ name: clean(e.name, 100), message: post(e, sender, state), appliedTags: tagsOf(state) });
+    console.log(`catalog: a post for ${e.id}`);
+    return thread.id;
+}
+
+/** The first message and the tags of a post, as the plugin is now. */
+async function changePost(client: Client, threadId: string, e: Entry, sender: string | null, state: Exclude<State, "refused">) {
+    const thread = await threadOf(client, threadId);
+    if (!thread) return;
+    try {
+        if (thread.archived) await thread.setArchived(false);
+        await (await thread.fetchStarterMessage())?.edit({ components: post(e, sender, state).components });
+        await thread.setAppliedTags(tagsOf(state));
+    } catch (err) {
+        console.error(`catalog: the post of ${e.id} not changed:`, err);
+    }
+}
+
+/** A plugin was sent in: its post, unless it is an update of one in the catalog, which has a post. */
+async function openPost(client: Client, e: Entry, sender: string) {
+    const had = getPluginPosts().find(p => p.plugin_id === e.id);
+    if (had?.listed_at) return;
+    let threadId = had?.sender === sender && await threadOf(client, had.thread_id) ? had.thread_id : undefined;
+    if (threadId) {
+        await changePost(client, threadId, e, sender, "waiting");
+        await say(client, threadId, card(`Version ${e.version} waits for its review`, "The answer comes here."));
+    } else {
+        threadId = await createPost(client, e, sender, "waiting");
+    }
+    setPluginPost({ plugin_id: e.id, thread_id: threadId, version: e.version, checked: 0, listed_at: 0, sender });
+}
+
+/** A card in a thread, which may call `people`; the thread is closed after it with `close`. */
+async function say(client: Client, threadId: string | null, body: ReturnType<typeof card>, people: string[] = [], close = false) {
+    try {
+        const thread = await threadOf(client, threadId);
+        if (!thread) return;
+        await thread.send({ ...body, allowedMentions: { parse: [], users: people } });
+        if (close) await thread.setArchived(true);
+    } catch (err) {
+        console.error("catalog: nothing written in a thread:", err);
+    }
+}
+
+export async function updatePosts(client: Client) {
     // The public address: this works without a token too.
     const res = await fetch(`https://raw.githubusercontent.com/${config.catalog.repo}/main/plugins.json`, {
         headers: { "User-Agent": "phoecord-bot" }, signal: AbortSignal.timeout(30_000),
@@ -463,46 +539,88 @@ async function updatePosts(client: Client) {
 
     for (const e of plugins) {
         const had = posts.get(e.id);
-        const sender = getSender(e.id);
-        const checked = e.checked ? 1 : 0;
+        const sender = getSender(e.id) ?? null;
+        const now = { plugin_id: e.id, version: e.version, checked: e.checked ? 1 : 0, sender };
         if (!had) {
-            const forum = await client.channels.fetch(config.channels.pluginSubmissions);
-            if (forum?.type !== ChannelType.GuildForum) throw new Error("the forum is not there");
-            const thread = await forum.threads.create({ name: clean(e.name, 100), message: post(e, sender), appliedTags: [config.catalog.forumTag] });
-            setPluginPost({ plugin_id: e.id, thread_id: thread.id, version: e.version, checked, listed_at: Date.now() });
-            console.log(`catalog: a post for ${e.id}`);
-        } else if (had.version !== e.version || had.checked !== checked) {
-            const thread = await client.channels.fetch(had.thread_id).catch(() => null);
-            if (thread?.isThread()) {
-                await thread.fetchStarterMessage().then(m => m?.edit({ components: post(e, sender).components })).catch(err => console.error("catalog: post not changed:", err));
-                if (had.version !== e.version) {
-                    await thread.send(card(`Version ${e.version} is in the catalog`, `**Update all** in the PhoeCord window installs it.\n${rightsOf(e)}`, COLOR_OK, [linkButton("Download", e.download)]));
-                }
-            }
-            setPluginPost({ ...had, version: e.version, checked });
+            setPluginPost({ ...now, thread_id: await createPost(client, e, sender, "listed"), listed_at: Date.now() });
+        } else if (!had.listed_at || had.version !== e.version || had.checked !== now.checked) {
+            await changePost(client, had.thread_id, e, sender, "listed");
+            setPluginPost({ ...had, ...now, listed_at: had.listed_at || Date.now() });
         }
     }
     for (const p of posts.values()) {
-        if (plugins.some(e => e.id === p.plugin_id)) continue;
-        const thread = await client.channels.fetch(p.thread_id).catch(() => null);
-        if (thread?.isThread()) await thread.send(card("Not in the catalog any more", "This plugin can't be installed from the catalog now. Copies people have stay as they are.", COLOR_WARN));
+        if (!p.listed_at || plugins.some(e => e.id === p.plugin_id)) continue;
+        await say(client, p.thread_id, card("Not in the catalog any more", "This plugin can't be installed from the catalog now. Copies people have stay as they are.", COLOR_WARN), [], true);
         removePluginPost(p.plugin_id);
     }
 }
 
-/** Pull requests that were closed: the sender of a refused one is told where the reason is. */
-async function closePulls(client: Client) {
-    if (!config.catalog.githubToken) return;
-    for (const pull of new Set(getOpenSubmissions().map(s => s.pull))) {
-        const p = await github<Pull & { state: string; merged: boolean }>("GET", `pulls/${pull}`);
-        if (p.state === "open") continue;
-        const sender = getOpenSubmissions().find(s => s.pull === pull)?.user_id;
-        closeSubmissions(pull, p.merged ? "merged" : "refused");
-        if (p.merged || !sender) continue;
-        const user = await client.users.fetch(sender).catch(() => null);
-        // Many people take no direct messages from servers: the reason stays on GitHub.
-        await user?.send(card("Your plugin is not in the catalog", `The reason is on GitHub: ${p.html_url}\nYou can send in a new version when it is solved.`, COLOR_WARN)).catch(() => null);
+// ---------------------------------------------------------------------------------------------------------------------
+// Decisions: a pull request or an issue was closed. The answer and its reason go to the team's thread and to the post.
+
+interface Issue { state: string; state_reason: string | null; closed_by: { login: string } | null; html_url: string; pull_request?: { merged_at: string | null } }
+
+/** The last thing the team wrote there: the reason. */
+async function reasonOf(number: number, closer: string | undefined): Promise<string | undefined> {
+    const comments = await github<{ body: string; author_association: string; user: { login: string } | null }[]>("GET", `issues/${number}/comments?per_page=100`);
+    const last = comments.filter(c => c.user && (c.user.login === closer || ["OWNER", "MEMBER", "COLLABORATOR"].includes(c.author_association))).at(-1);
+    return last && clip(last.body.trim(), 1500);
+}
+
+/** What to say about a closed one, nothing while it is open. */
+async function decisionOn(number: number) {
+    const issue = await github<Issue>("GET", `issues/${number}`);
+    if (issue.state === "open") return undefined;
+    const yes = issue.pull_request ? !!issue.pull_request.merged_at : issue.state_reason === "completed";
+    const reason = await reasonOf(number, issue.closed_by?.login);
+    return { yes, url: issue.html_url, closer: issue.closed_by?.login, why: reason ? `**Reason:** ${reason}` : yes ? "" : "No reason was written on GitHub. Ask here." };
+}
+
+async function decidePull(client: Client, r: Review) {
+    const d = await decisionOn(r.pull);
+    if (!d) return;
+    const senders = new Map(getOpenSubmissions().filter(s => s.pull === r.pull).map(s => [s.plugin_id, s.user_id]));
+    closeSubmissions(r.pull, d.yes ? "merged" : "refused");
+    removeReview(r.pull);
+    const what = r.plugins.map(p => `${p.id} ${p.version}`).join(", ");
+    const button = [linkButton("On GitHub", d.url)];
+    await say(client, r.team_thread, card(d.yes ? "✅ Accepted" : "🚫 Not accepted", [what, d.closer ? `-# by ${safe(d.closer)}` : "", d.why].filter(Boolean).join("\n"), d.yes ? COLOR_OK : COLOR_BAD, button), [], true);
+    for (const { id, version } of r.plugins) {
+        const had = getPluginPosts().find(p => p.plugin_id === id);
+        if (!had) continue;
+        const sender = senders.get(id) ?? had.sender;
+        const hello = sender ? `<@${sender}>` : "";
+        const lines = d.yes
+            ? [hello, had.listed_at ? "**Update all** in the PhoeCord window installs it." : "The plugin is in the catalog, everybody can install it now.", d.why]
+            : [hello, d.why, "Solve it, make a new release and send it in again."];
+        if (!d.yes && !had.listed_at) await refusePost(client, had);
+        await say(client, had.thread_id, card(`Version ${version} is ${d.yes ? "accepted" : "not accepted"}`, lines.filter(Boolean).join("\n"), d.yes ? COLOR_OK : COLOR_BAD, button),
+            sender ? [sender] : [], !d.yes && !had.listed_at);
     }
+}
+
+/** The tag alone: the card's facts are those of the version that was sent in. */
+async function refusePost(client: Client, p: PluginPost) {
+    const thread = await threadOf(client, p.thread_id);
+    await thread?.setAppliedTags(tagsOf("refused")).catch(err => console.error("catalog: tag not changed:", err));
+}
+
+async function decideBuiltin(client: Client) {
+    for (const r of getOpenBuiltinRequests()) {
+        const d = await decisionOn(Number(r.issue_url.split("/").at(-1)));
+        if (!d) continue;
+        closeBuiltinRequest(r.plugin_id);
+        const body = (lines: string[]) => card(d.yes ? "✅ It becomes part of PhoeCord" : "🚫 It stays in the catalog", lines.filter(Boolean).join("\n"), d.yes ? COLOR_OK : COLOR_WARN, [linkButton("On GitHub", d.url)]);
+        await say(client, r.team_thread, body([`\`${r.plugin_id}\``, d.why]), [], true);
+        const had = getPluginPosts().find(p => p.plugin_id === r.plugin_id);
+        await say(client, had?.thread_id ?? null, body([`<@${r.user_id}>`, d.why]), [r.user_id]);
+    }
+}
+
+export async function decide(client: Client) {
+    if (!config.catalog.githubToken) return;
+    for (const r of getReviews()) await decidePull(client, r);
+    await decideBuiltin(client);
 }
 
 /** New releases of the plugins that are in the list. */
@@ -527,7 +645,7 @@ export function startCatalog(client: Client) {
         if (busy) return;
         busy = true;
         // First who sent what: the posts name them.
-        const known = await closePulls(client).then(() => true, err => console.error("catalog: pull requests:", err));
+        const known = await decide(client).then(() => true, err => console.error("catalog: decisions:", err));
         if (known) await updatePosts(client).catch(err => console.error("catalog: posts:", err));
         busy = false;
     };

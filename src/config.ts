@@ -52,8 +52,13 @@ export const config = {
         builtinLabel: "built-in request",
         /** How long a plugin is in the catalog before its author can ask to have it built into PhoeCord. */
         builtinAfterMs: 7 * 24 * 60 * 60 * 1000,
-        /** The "Plugin" tag of the forum. */
-        forumTag: "1575717891481804818",
+        /** The forum's tags: every plugin's post has the first and one of the others. */
+        tags: {
+            plugin: "1575717891481804818",
+            waiting: "1586845118261100633",
+            listed: "1586845118261100634",
+            refused: "1586845118261100635",
+        },
         pollMs: 5 * 60 * 1000,
         updatesMs: 6 * 60 * 60 * 1000,
     },
