@@ -88,7 +88,6 @@ export function catalogPanel() {
         new ButtonBuilder().setCustomId(Id.Add).setStyle(ButtonStyle.Primary).setLabel("Add a plugin").setEmoji("🧩"),
         new ButtonBuilder().setCustomId(Id.Builtin).setStyle(ButtonStyle.Secondary).setLabel("Make it built-in"),
         linkButton("How to share a plugin", GUIDE),
-        linkButton("How to write one", `${config.site}/wiki/plugin-dev`),
         linkButton("The catalog", REPO_URL),
     ));
     return v2(c);
