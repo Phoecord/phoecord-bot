@@ -17,7 +17,7 @@ The panel is in the modmail channel, the bot keeps it there by itself.
 |:---|:---|
 | I donated and want to redeem my rewards | Private reply: message `@nandak070` (profile button) |
 | I need help with PhoeCord / My PhoeCord is broken! | Private reply that points to the support channel. No ticket |
-| I want to submit my plugin | Private reply that points to the plugin submissions channel. No ticket |
+| I want to submit my plugin | Private reply that points to #plugins. No ticket |
 | I need to talk to a moderator | A private thread `ticket-<username>` is created under the modmail channel, the author and the moderator role are added and pinged |
 
 Rules: message of 20 to 1000 characters, up to 10 files, one open ticket per person, 60 seconds between tickets.
@@ -46,6 +46,20 @@ Opened, claimed and closed tickets are written to the log channel. There are no 
 The panel is in #badges, the bot keeps it there by itself. *Get my badge* puts the person on the public list, with the special badges of their roles. *Choose badges*
 picks which of their badges people see; a hidden one is not on the list. *Remove it* takes them off.
 The list is published within about a minute; PhoeCord reads it once an hour.
+
+## Plugins
+
+The panel is in #plugins, the bot keeps it there by itself. The list is `plugins.json` in `phoecord/phoecord-plugins`.
+
+| Button | What |
+|:---|:---|
+| *Add a plugin* | Takes a link: a GitHub repository with a release, one `.zip` or `.js` file of a release, or a raw `.json` list of up to 10 plugins. The bot reads the packages, shows what it found, and after *Send it* opens a pull request |
+| *Make it built-in* | For the person who sent the plugin in, a week after it got into the catalog and once its version is checked: opens an issue where the repository's owner has to agree |
+
+- **#plugin-reviews** (the team only) gets a card for each pull request and each such issue, with a thread under it. Merging is done on GitHub, by a person who read the code; `"checked": true` is added in the pull request.
+- **#unofficial-plugins** gets a post for each plugin of the list, with the sender and the reviewers mentioned. It is updated for a new version. The list is looked at every 5 minutes.
+- **New versions** are looked for in the plugins' releases every 6 hours and come as pull requests.
+- Whoever is banned from modmail can't send plugins. Five of a person's plugins can wait at a time.
 
 ## Moderation (staff only)
 
