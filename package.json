@@ -12,11 +12,14 @@
     "start": "node --env-file-if-exists=.env dist/index.js",
     "dev": "tsc && node --env-file-if-exists=.env dist/index.js",
     "typecheck": "tsc --noEmit",
-    "faq:sync": "node scripts/sync-faq.mjs"
+    "faq:sync": "node scripts/sync-faq.mjs",
+    "test": "tsc && node --test test/*.test.mjs"
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "discord.js": "^14.28.1"
+    "discord.js": "^14.28.1",
+    "fflate": "^0.8.4",
+    "smol-toml": "^1.9.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
