@@ -14,6 +14,7 @@ Built with discord.js 14 and Components V2. Tickets are private threads, state l
 | ❓ **FAQ** | `/faq` with search over the FAQ from the website |
 | 🛟 **Support** | `/support [user]` and the *Send to support* message menu point someone to the support channel |
 | 🔥 **Badges** | A panel with *Get my badge*, *Choose badges* and *Remove it*. Whoever presses the first is written into the public list PhoeCord shows badges from; roles add the special ones |
+| 🧩 **Plugins** | A panel with *Add a plugin* and *Make it built-in*. A link to GitHub becomes a pull request in the [catalog](https://github.com/phoecord/phoecord-plugins); every plugin in it gets a post in the forum, and new versions are found by themselves |
 | 🔨 **Moderation** | `/ban`, `/unban`, `/mute`, `/prune`, `/slowmode`, all logged to the log channel |
 | 🚀 **Releases** | Polls GitHub every 5 minutes and posts new releases of `Nanda070/phoecord` to the releases channel and of `phoecord/phoecord-portable` to the same channel |
 
@@ -38,13 +39,13 @@ cd phoecord-bot && npm ci && npm run build && npm start
 # detach with Ctrl+B, then D;  come back with: tmux attach -t phoecord-bot
 ```
 
-The bot posts its panels (modmail and badges) by itself, and anew at a start after they changed. Its status is *idle*, watching *modmail*.
+The bot posts its panels (modmail, badges and plugins) by itself, and anew at a start after they changed. Its status is *idle*, watching *modmail*.
 
 ## Configuration
 
 Every ID (server, channels, roles, donor contact) is in [src/config.ts](src/config.ts). The tokens are in `.env`, which is
 not in git: `DISCORD_TOKEN` runs the bot, `BADGES_GITHUB_TOKEN` lets it publish the badge list
-([docs/SETUP.md](docs/SETUP.md#6-badges)).
+and write to the plugin catalog ([badges](docs/SETUP.md#6-badges), [plugins](docs/SETUP.md#7-plugins)). `npm test` runs the tests.
 
 **Release posts.** Every published release of PhoeCord and PhoeCord Portable is posted to #changelog as a card (Components V2): "<name> <version> is out", the bullets of the release notes (`**Added:**` shown as **New:**), the other lines of the notes up to the first heading or "Full list of changes", a `**Download:** <site> · <release page>` line, a footer line and the Release notes / Website buttons. To thank the people who asked for an item or reported its bug, end that bullet in the notes with `<!-- thanks <discord id>, <discord id> -->`: GitHub does not show the comment, the card turns it into `(thanks @user!)` and pings only them.
 

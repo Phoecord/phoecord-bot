@@ -51,3 +51,15 @@ IDs, the cooldown and the release polling interval are in `src/config.ts`; ticke
 
 Without the token the buttons still work and the list is published at the first start with one. Roles are read again
 once a day. `badges` in `data/bot.sqlite3` holds who asked: back it up.
+
+## 7. Plugins
+
+1. `phoecord/phoecord-plugins` is a public repository. Its `main` takes pull requests only, and only with a green check.
+2. The GitHub token needs that repository too, with Contents, Pull requests and Issues: read and write. Either add the
+   repository and the permissions to the badges' token, or make one more and put it into `.env` as `CATALOG_GITHUB_TOKEN`.
+3. The channels, the reviewers and the forum's tag are in `src/config.ts` (`channels` and `catalog`).
+4. The bot needs in #plugins what it needs in #badges; in #plugin-reviews also Create Public Threads and Send Messages
+   in Threads; in the forum Create Posts and Send Messages in Threads.
+
+Without the token the panel is there, but nothing can be sent in. `submissions`, `plugin_posts` and `builtin_requests` in
+`data/bot.sqlite3` hold who sent what: back it up.

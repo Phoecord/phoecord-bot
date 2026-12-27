@@ -1,5 +1,6 @@
 import { ActivityType, Client, GatewayIntentBits, MessageFlags } from "discord.js";
 import { handleBadges, startBadges } from "./badges.js";
+import { handleCatalog, startCatalog } from "./catalog.js";
 import { handleCommand, registerCommands } from "./commands.js";
 import { config } from "./config.js";
 import { handleModmail } from "./modmail.js";
@@ -15,12 +16,14 @@ client.once("clientReady", async c => {
     await updatePanels(c);
     startReleaseWatcher(c);
     startBadges(c);
+    startCatalog(c);
 });
 
 client.on("interactionCreate", async i => {
     try {
         if (await handleModmail(i)) return;
         if (await handleBadges(i)) return;
+        if (await handleCatalog(i)) return;
         await handleCommand(i);
     } catch (err) {
         console.error("interaction failed:", err);

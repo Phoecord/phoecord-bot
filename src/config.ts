@@ -11,9 +11,14 @@ export const config = {
         modmail: "1575718931027591260",
         /** #badges: the badge panel. */
         badges: "1586153294278172713",
+        /** #plugins: the panel to add a plugin to the catalog. */
+        plugins: "1586838345231892634",
+        /** #plugin-reviews, for the team: plugins that wait for a review or that their authors want built in. */
+        reviews: "1586838788167049276",
         /** Opened / claimed / closed tickets, bans and moderation actions. */
         log: "1575712693539700736",
         support: "1575717648891781302",
+        /** The #unofficial-plugins forum: a post for each plugin of the catalog. */
         pluginSubmissions: "1575710233802571898",
         /** #changelog: every release of PhoeCord and PhoeCord Portable. #news is for announcements. */
         releases: "1577432636937469982",
@@ -29,6 +34,29 @@ export const config = {
     site: "https://phoecord.dev",
     releasePollMs: 5 * 60 * 1000,
     ticketCooldownMs: 60 * 1000,
+
+    catalog: {
+        /** The public repository with plugins.json, the list PhoeCord installs community plugins from. */
+        repo: "phoecord/phoecord-plugins",
+        /**
+         * A fine-grained GitHub token with that repository, "Contents", "Pull requests" and
+         * "Issues": read and write. The
+         * badges' token does when that repository was added to it. Only in the environment or in .env.
+         */
+        githubToken: process.env.CATALOG_GITHUB_TOKEN || process.env.BADGES_GITHUB_TOKEN || "",
+        /** Who reads the plugins: called in #plugin-reviews and in a new plugin's post. */
+        reviewers: ["1219803151180370021", "1446978881566412850"],
+        /** The same on GitHub: the pull request is given to them. */
+        assignees: ["Nanda070"],
+        label: "needs review",
+        builtinLabel: "built-in request",
+        /** How long a plugin is in the catalog before its author can ask to have it built into PhoeCord. */
+        builtinAfterMs: 7 * 24 * 60 * 60 * 1000,
+        /** The "Plugin" tag of the forum. */
+        forumTag: "1575717891481804818",
+        pollMs: 5 * 60 * 1000,
+        updatesMs: 6 * 60 * 60 * 1000,
+    },
 
     badges: {
         /** The public repository with badges.json, which PhoeCord downloads. Nothing else is in it. */

@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { DiscordAPIError, RESTJSONErrorCodes, type Client, type Message } from "discord.js";
 import { badgesPanel, BADGES_BUTTON } from "./badges.js";
+import { CATALOG_BUTTON, catalogPanel } from "./catalog.js";
 import { config } from "./config.js";
 import { getState, setState } from "./db.js";
 import { MODMAIL_BUTTON, panelMessage } from "./modmail.js";
@@ -19,6 +20,7 @@ interface Panel {
 const PANELS: Panel[] = [
     { name: "modmail", channelId: config.channels.modmail, button: MODMAIL_BUTTON, body: panelMessage },
     { name: "badges", channelId: config.channels.badges, button: BADGES_BUTTON, body: badgesPanel },
+    { name: "plugins", channelId: config.channels.plugins, button: CATALOG_BUTTON, body: catalogPanel },
 ];
 
 async function update(client: Client, panel: Panel) {

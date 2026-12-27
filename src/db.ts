@@ -30,6 +30,27 @@ CREATE TABLE IF NOT EXISTS badges (
     kinds      TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS submissions (
+    plugin_id  TEXT NOT NULL,
+    version    TEXT NOT NULL,
+    user_id    TEXT NOT NULL,
+    pull       INTEGER NOT NULL,
+    state      TEXT NOT NULL DEFAULT 'open',
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plugin_posts (
+    plugin_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    version   TEXT NOT NULL,
+    checked   INTEGER NOT NULL,
+    listed_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS builtin_requests (
+    plugin_id  TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    issue_url  TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
 `);
 
 export interface Ticket {
@@ -92,3 +113,29 @@ export const claimTicket = (threadId: string, modId: string) =>
     void db.prepare("UPDATE tickets SET claimed_by = ? WHERE thread_id = ?").run(modId, threadId);
 export const closeTicket = (threadId: string) =>
     void db.prepare("UPDATE tickets SET closed = 1 WHERE thread_id = ?").run(threadId);
+
+/** A plugin somebody sent in, with its pull request. Who sent it is kept here only, not on GitHub. */
+export interface Submission { plugin_id: string; version: string; user_id: string; pull: number }
+export const addSubmission = (s: Submission) =>
+    void db.prepare("INSERT INTO submissions (plugin_id, version, user_id, pull, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run(s.plugin_id, s.version, s.user_id, s.pull, Date.now());
+export const getOpenSubmissions = () =>
+    db.prepare("SELECT plugin_id, version, user_id, pull FROM submissions WHERE state = 'open' ORDER BY pull").all() as unknown as Submission[];
+export const closeSubmissions = (pull: number, state: "merged" | "refused") =>
+    void db.prepare("UPDATE submissions SET state = ? WHERE pull = ?").run(state, pull);
+/** Whose submission brought the plugin into the catalog: a refused one, by anybody, does not count. */
+export const getSender = (pluginId: string) =>
+    (db.prepare("SELECT user_id FROM submissions WHERE plugin_id = ? AND state = 'merged' ORDER BY created_at LIMIT 1").get(pluginId) as { user_id: string } | undefined)?.user_id;
+
+export interface PluginPost { plugin_id: string; thread_id: string; version: string; checked: number; listed_at: number }
+export const getPluginPosts = () => db.prepare("SELECT * FROM plugin_posts").all() as unknown as PluginPost[];
+export const setPluginPost = (p: PluginPost) =>
+    void db.prepare("INSERT OR REPLACE INTO plugin_posts (plugin_id, thread_id, version, checked, listed_at) VALUES (?, ?, ?, ?, ?)")
+        .run(p.plugin_id, p.thread_id, p.version, p.checked, p.listed_at);
+export const removePluginPost = (pluginId: string) => void db.prepare("DELETE FROM plugin_posts WHERE plugin_id = ?").run(pluginId);
+
+/** The issue in which an author asks to have the plugin built into PhoeCord; one per plugin. */
+export const getBuiltinRequest = (pluginId: string) =>
+    (db.prepare("SELECT issue_url FROM builtin_requests WHERE plugin_id = ?").get(pluginId) as { issue_url: string } | undefined)?.issue_url;
+export const addBuiltinRequest = (pluginId: string, userId: string, issueUrl: string) =>
+    void db.prepare("INSERT INTO builtin_requests VALUES (?, ?, ?, ?)").run(pluginId, userId, issueUrl, Date.now());

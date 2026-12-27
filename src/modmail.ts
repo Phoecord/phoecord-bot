@@ -74,7 +74,7 @@ function openModal() {
         "- Tickets are **only for issues regarding this server** that require moderator attention",
         `- Tickets are **not for PhoeCord support or questions**! Use <#${config.channels.support}>`,
         "- We only moderate things that happen in this server. **Don't report users for things that happened elsewhere**. This includes DMs! Block users to stop them from messaging you.",
-        `- Plugin submissions go to <#${config.channels.pluginSubmissions}>.`,
+        `- Plugin submissions go to <#${config.channels.plugins}>.`,
     ].join("\n");
 
     const select = new StringSelectMenuBuilder()
