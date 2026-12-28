@@ -1,22 +1,25 @@
-// npm test: the reader of plugin packages (src/package.ts) and the list's edit, without Discord and GitHub.
+// npm test: the reader of plugins' source (src/package.ts), with GitHub played.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { strToU8, zipSync } from "fflate";
-import { clean, inspect, isNewer, Problem, readHeader, readLink, readManifest } from "../dist/package.js";
+import { clean, inspect, isNewer, newer, Problem, readHeader, readLink, readManifest } from "../dist/package.js";
 
 const GOOD = { id: "hello", name: "Hello", version: "1.0.0", description: "Says hello.", authors: ["you"], rights: ["kv"] };
-const RELEASE = "https://github.com/you/hello/releases/download/v1.0.0/hello.zip";
+const REPO = "https://github.com/you/hello";
+const API = "https://api.github.com/repos/you/hello";
+const SHA = "a".repeat(40);
 
-test("links: only files on GitHub that do not change", () => {
-    assert.deepEqual(readLink(" <https://github.com/you/hello> "), { kind: "repo", repo: "https://github.com/you/hello" });
-    assert.equal(readLink("https://github.com/you/hello.git").repo, "https://github.com/you/hello");
-    assert.equal(readLink("https://github.com/you/hello/releases/latest").kind, "repo");
-    assert.equal(readLink(RELEASE).kind, "file");
-    assert.equal(readLink(`https://raw.githubusercontent.com/you/hello/${"a".repeat(40)}/dist/x.js`).kind, "file");
-    assert.equal(readLink("https://raw.githubusercontent.com/you/hello/main/plugins.json").kind, "list");
+test("links: a repository on GitHub, or a place in one", () => {
+    for (const same of [REPO, ` <${REPO}> `, `${REPO}.git`, `${REPO}/`, `${REPO}/releases/latest`]) {
+        assert.deepEqual(readLink(same), { repo: REPO, path: "" }, same);
+    }
+    assert.deepEqual(readLink(`${REPO}/releases/download/v1.0.0/hello.zip`), { repo: REPO, ref: "v1.0.0", path: "" });
+    assert.deepEqual(readLink(`${REPO}/releases/tag/v1.0.0`), { repo: REPO, ref: "v1.0.0", path: "" });
+    assert.deepEqual(readLink(`${REPO}/tree/main/plugins/one`), { repo: REPO, ref: "main", path: "plugins/one" });
+    assert.deepEqual(readLink(`${REPO}/blob/main/x.js`), { repo: REPO, ref: "main", path: "x.js" });
     for (const bad of [
         "http://github.com/you/hello", "https://github.com.evil.com/you/hello", "https://evil.com/x.zip", "https://github.com/you",
-        "https://raw.githubusercontent.com/you/hello/main/x.js", "https://github.com/you/hello/blob/main/x.js", "https://github.com@evil.com/a/b", "",
+        "https://raw.githubusercontent.com/you/hello/main/x.js", "https://github.com@evil.com/a/b", `${REPO}/tree/%E0%A4%A`, "",
     ]) assert.throws(() => readLink(bad), Problem, bad);
 });
 
@@ -41,61 +44,82 @@ test("versions", () => {
     assert.ok(!isNewer("1.0.0", "1.0.0") && !isNewer("1.0.0-beta", "1.0.0") && !isNewer("x", "1.0.0"));
 });
 
-/** `inspect` with GitHub played by `answers`: address to body, or to a redirect. */
-async function play(answers, link) {
+const zip = files => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [`you-hello-aaaaaaa/${k}`, typeof v === "string" ? strToU8(v) : v]))));
+
+/** `what()` with GitHub played: a repository with `files`, and answers of its own. */
+async function play(files, what, more = {}) {
+    const answers = {
+        [API]: JSON.stringify({ html_url: REPO, full_name: "you/hello", default_branch: "main" }),
+        [`${API}/commits/main`]: JSON.stringify({ sha: SHA }),
+        [`${API}/zipball/${SHA}`]: { to: "https://codeload.github.com/f" },
+        "https://codeload.github.com/f": zip(files),
+        ...more,
+    };
     const real = globalThis.fetch;
     globalThis.fetch = async url => {
         const a = answers[String(url)];
         if (a === undefined) return new Response("", { status: 404 });
         return a.to ? new Response(null, { status: 302, headers: { location: a.to } }) : new Response(a);
     };
-    try { return await inspect(link, {}); } finally { globalThis.fetch = real; }
+    try { return await what(); } finally { globalThis.fetch = real; }
 }
-const TOML = `id = "hello"\nname = "Hello"\nversion = "1.0.0"\napi = 1\ndescription = "Says hello."\nrights = ["kv"]\n`;
-const zip = files => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)]))));
+const look = (files, link = REPO, more) => play(files, () => inspect(link, {}), more);
 
-test("a repository's release becomes an entry", async () => {
-    const answers = {
-        "https://api.github.com/repos/you/hello/releases/latest": JSON.stringify({ assets: [{ name: "hello.zip", browser_download_url: RELEASE }, { name: "notes.txt", browser_download_url: "x" }] }),
-        [RELEASE]: { to: "https://release-assets.githubusercontent.com/f" },
-        "https://release-assets.githubusercontent.com/f": zip({ "hello/plugin.toml": TOML, "hello/plugin.wasm": "x" }),
-    };
-    const [{ entry }] = await play(answers, "https://github.com/you/hello");
-    assert.equal(entry.id, "hello");
-    assert.equal(entry.author, "you");
-    assert.equal(entry.download, RELEASE);
-    assert.match(entry.sha256, /^[0-9a-f]{64}$/);
-    assert.ok(!("checked" in entry));
+const TOML = `id = "hello"\nname = "Hello"\nversion = "1.0.0"\napi = 1\ndescription = "Says hello."\nrights = ["kv"]\n`;
+const RUST = { "plugin.toml": TOML, "Cargo.toml": "[package]", "Cargo.lock": "lock", "src/lib.rs": "code", "README.md": "Hello", LICENSE: "MIT" };
+const JS = "/**\n * @name One\n * @version 1.0.0\n * @description Does one thing.\n * @events MESSAGE_CREATE\n */\nexport default {}\n";
+
+test("a repository's source becomes the plugin's folder, without builds and pictures", async () => {
+    const [f] = await look({
+        ...RUST, "plugin.wasm": new Uint8Array([0, 97, 115, 109]), "logo.png": new Uint8Array([137, 80, 0]),
+        "target/x.d": "build", ".github/workflows/build.yml": "on: push", "i18n/en.ftl": "a = b",
+    });
+    assert.deepEqual(f.entry, { id: "hello", name: "Hello", author: "you", description: "Says hello.", version: "1.0.0", rights: ["kv"], repo: REPO });
+    assert.deepEqual([...f.files.keys()].sort(), ["Cargo.lock", "Cargo.toml", "LICENSE", "README.md", "i18n/en.ftl", "plugin.toml", "source.json", "src/lib.rs"]);
+    assert.deepEqual(JSON.parse(f.files.get("source.json")), { repo: REPO, commit: SHA });
+});
+
+test("the latest release goes before the newest commit", async () => {
+    const old = "b".repeat(40);
+    const [f] = await look(RUST, REPO, {
+        [`${API}/releases/latest`]: JSON.stringify({ tag_name: "v1" }), [`${API}/commits/v1`]: JSON.stringify({ sha: old }),
+        [`${API}/zipball/${old}`]: zip({ ...RUST, "plugin.toml": TOML.replace("1.0.0", "0.9.0") }),
+    });
+    assert.equal(f.entry.version, "0.9.0");
+    assert.equal(f.origin.commit, old);
+});
+
+test("several plugins in one repository, with its licence for all", async () => {
+    const files = { "README.md": "All", "LICENSE.md": "MIT", "one.js": JS, "tools/build.js": "/* no plugin */", ...Object.fromEntries(Object.entries(RUST).filter(([k]) => k !== "LICENSE").map(([k, v]) => [`rs/${k}`, v])) };
+    const found = await look(files);
+    assert.deepEqual(found.map(f => f.entry.id).sort(), ["hello", "one"]);
+    const js = found.find(f => f.entry.id === "one");
+    assert.deepEqual([...js.files.keys()].sort(), ["LICENSE", "README.md", "plugin.js", "source.json"]);
+    const rust = found.find(f => f.entry.id === "hello");
+    assert.equal(rust.files.get("LICENSE"), "MIT");
+    assert.equal(rust.files.get("README.md"), "Hello");
+    assert.equal(JSON.parse(rust.files.get("source.json")).path, "rs");
+    assert.deepEqual((await look(files, `${REPO}/tree/main/rs`)).map(f => f.entry.id), ["hello"]);
+    await assert.rejects(look({ ...files, "two.js": JS }), /twice/);
+    await assert.rejects(look({ ...files, "one.js": JS.replace("1.0.0", "1") }), /`one\.js`: .*version/);
 });
 
 test("what can't be a plugin says why", async () => {
-    await assert.rejects(play({}, "https://github.com/you/hello"), /can't find a release/);
-    await assert.rejects(play({ [RELEASE]: { to: "https://evil.com/x" } }, RELEASE), /away from GitHub/);
-    await assert.rejects(play({ [RELEASE]: "no zip" }, RELEASE), /not a zip/);
-    await assert.rejects(play({ [RELEASE]: zip({ "plugin.toml": TOML }) }, RELEASE), /no `plugin.wasm`/);
-    await assert.rejects(play({ [RELEASE]: zip({ "readme.md": "x" }) }, RELEASE), /no `plugin.toml`/);
+    const without = name => Object.fromEntries(Object.entries(RUST).filter(([k]) => k !== name));
+    await assert.rejects(look({ "x.txt": "x" }), /no plugin there/);
+    await assert.rejects(look(without("LICENSE")), /no licence/);
+    await assert.rejects(look(without("README.md")), /no `README\.md`/);
+    await assert.rejects(look(without("Cargo.lock")), /`Cargo\.lock` is missing/);
+    await assert.rejects(look(without("Cargo.toml")), /Beside `plugin\.toml`/);
+    await assert.rejects(look({ ...RUST, "plugin.toml": "id =" }), /can't be read/);
+    await assert.rejects(look({ ...RUST, "big.txt": "x".repeat(1_500_000), "big2.txt": "x".repeat(1_500_000) }), /more than/);
+    await assert.rejects(look(RUST, REPO, { [API]: undefined }), /nothing under that link/);
+    await assert.rejects(look(RUST, REPO, { [`${API}/zipball/${SHA}`]: { to: "https://evil.com/x" } }), /away from GitHub/);
 });
 
-test("a list: every plugin is read anew", async () => {
-    const link = "https://raw.githubusercontent.com/you/hello/main/plugins.json";
-    const listed = { id: "liar", sha256: "0".repeat(64), checked: true, download: RELEASE };
-    const files = { [RELEASE]: zip({ "plugin.toml": TOML, "plugin.wasm": "x" }) };
-    const [{ entry }] = await play({ ...files, [link]: JSON.stringify({ schema: 1, plugins: [listed] }) }, link);
-    assert.equal(entry.id, "hello");
-    assert.ok(!("checked" in entry));
-    await assert.rejects(play({ ...files, [link]: JSON.stringify({ plugins: [listed, listed] }) }, link), /twice/);
-    await assert.rejects(play({ [link]: "[" }, link), /not valid JSON/);
-    await assert.rejects(play({ [link]: "null" }, link), /no plugins/);
-});
-
-test("a release with several plugins brings all of them", async () => {
-    const at = n => `https://github.com/you/hello/releases/download/v1/${n}.zip`;
-    const named = id => zip({ "plugin.toml": TOML.replace('"hello"', `"${id}"`), "plugin.wasm": "x" });
-    const answers = {
-        "https://api.github.com/repos/you/hello/releases/latest": JSON.stringify({ assets: ["one", "two"].map(n => ({ name: `${n}.zip`, browser_download_url: at(n) })) }),
-        [at("one")]: named("one"), [at("two")]: named("two"),
-    };
-    assert.deepEqual((await play(answers, "https://github.com/you/hello")).map(f => f.entry.id), ["one", "two"]);
-    await assert.rejects(play({ ...answers, [at("two")]: "broken" }, "https://github.com/you/hello"), /`two\.zip`: .*not a zip/);
-    await assert.rejects(play({ ...answers, [at("two")]: named("one") }, "https://github.com/you/hello"), /twice/);
+test("a new version is read only when something changed", async () => {
+    assert.equal(await play(RUST, () => newer("hello", { repo: REPO, commit: SHA }, {})), undefined);
+    const f = await play({ "bad/plugin.toml": "id =", ...Object.fromEntries(Object.entries(RUST).map(([k, v]) => [`rs/${k}`, v])) },
+        () => newer("hello", { repo: REPO, commit: "b".repeat(40), path: "rs" }, {}));
+    assert.equal(f.entry.id, "hello");
 });

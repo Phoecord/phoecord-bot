@@ -49,17 +49,18 @@ The list is published within about a minute; PhoeCord reads it once an hour.
 
 ## Plugins
 
-The panel is in #plugins, the bot keeps it there by itself. The list is `plugins.json` in `phoecord/phoecord-plugins`.
+The panel is in #plugins, the bot keeps it there by itself. The plugins' source is in `plugins/` of `phoecord/phoecord-plugins`, and GitHub builds from it what people install.
 
 | Button | What |
 |:---|:---|
-| *Add a plugin* | Takes a link: a GitHub repository with a release (all the packages in it, up to 10), one `.zip` or `.js` file of a release, or a raw `.json` list of up to 10 plugins. The bot reads the packages, shows what it found, and after *Send it* opens a pull request |
+| *Add a plugin* | Takes a link to a GitHub repository, or to a folder in one (up to 10 plugins at once). The bot reads the source at the latest release, or at the newest commit when there is none, shows what it found, and after *Send it* opens a pull request that copies the source into the catalog |
 | *Make it built-in* | For the person who sent the plugin in, a week after it got into the catalog and once its version is checked: opens an issue where the repository's owner has to agree |
 
-- **#plugin-reviews** (the team only) gets a card for each pull request and each such issue, with a thread under it. Merging is done on GitHub, by a person who read the code; `"checked": true` is added in the pull request.
+- **#plugin-reviews** (the team only) gets a card for each pull request and each such issue, with a thread under it. Merging is done on GitHub, by a person who read the code.
+- **The list.** After a merge the catalog's `publish` workflow builds the plugin and leaves the new `plugins.json` on the branch `list`. The bot opens a pull request for it and merges it once the check is green. It takes nothing but `plugins.json` that way.
 - **#unofficial-plugins** gets a post for each plugin as soon as it is sent in, with the sender and the reviewers mentioned. Its tag says *Waiting for review*, *In the catalog* or *Not accepted*.
 - **The decision.** When the pull request is merged or closed, the bot writes the answer into the thread in #plugin-reviews and into the plugin's post, within about 5 minutes. The reason is the last comment of the team on the pull request, so write one before closing. The same goes for a *built-in* issue: closed as completed is a yes, as not planned a no. The team's thread is closed after it, and so is the post of a plugin that was not accepted.
-- **New versions** are looked for in the plugins' releases every 6 hours and come as pull requests.
+- **New versions** are looked for in the authors' repositories every 6 hours (`source.json` in a plugin's folder says where it is from) and come as pull requests.
 - Whoever is banned from modmail can't send plugins. Five of a person's plugins can wait at a time.
 
 ## Moderation (staff only)

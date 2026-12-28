@@ -1,9 +1,10 @@
-// The catalog of community plugins. "Add a plugin" in #plugins takes a link to GitHub, reads the package behind it
-// and opens a pull request in the public repository config.catalog.repo, whose plugins.json PhoeCord installs from.
-// A person of the team reads the code and merges. Then the plugin gets a post in the #unofficial-plugins forum.
-// New versions are looked for in the plugins' own repositories and come as pull requests too.
+// The catalog of community plugins. "Add a plugin" in #plugins takes a link to GitHub, reads the source behind it and
+// opens a pull request that copies it into plugins/<id>/ of the public repository config.catalog.repo. A person of the
+// team reads the code and merges. GitHub Actions builds it there and writes the new list on the branch `list`, which
+// comes into main as a pull request with a green check ([takeList]). Then the plugin gets a post in the forum.
+// New versions are looked for in the authors' own repositories and come as pull requests too.
 //
-// Nothing gets into the list from here alone: the bot writes branches, never main.
+// The rule on main holds for the bot as well: no code gets in without a person.
 import {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle,
     escapeMarkdown, type ButtonInteraction, type Client, type Interaction, type ModalSubmitInteraction, type StringSelectMenuInteraction,
@@ -14,7 +15,7 @@ import {
     getOpenBuiltinRequests, getOpenSubmissions, getPluginPosts, getReviews, getSender, removePluginPost, removeReview,
     setPluginPost, type PluginPost, type Review,
 } from "./db.js";
-import { clean, inspect, isNewer, latest, Problem, RISKY, type Entry, type Found } from "./package.js";
+import { clean, inspect, isNewer, newer, Problem, RISKY, type Entry, type Found, type Listed, type Origin } from "./package.js";
 import { card, clip, container, linkButton, row, separator, text, v2 } from "./util.js";
 
 const enum Id {
@@ -60,19 +61,19 @@ export function catalogPanel() {
     c.addTextDisplayComponents(
         text("## How to add a plugin"),
         text([
-            "1. Put the plugin's code on GitHub and its `.zip` or `.js` file into a **release** there.",
+            "1. Put the plugin's code on GitHub, with a `README.md` and a `LICENSE`.",
             "2. Press **Add a plugin** and paste the link to the repository.",
-            "3. I read the package and show you what I found. Press **Send it** if it is right.",
+            "3. I read it and show you what I found. Press **Send it** if it is right.",
             "4. Your plugin gets a post in <#" + config.channels.pluginSubmissions + ">. Somebody of the team reads the code, and the answer comes there.",
         ].join("\n")),
-        text("-# Выложи код и файл плагина в релиз на GitHub, нажми **Add a plugin** и вставь ссылку. Мы прочитаем код, ответ придёт в пост плагина на форуме."),
+        text("-# Выложи код плагина на GitHub, нажми **Add a plugin** и вставь ссылку. Собирать файл не нужно. Мы прочитаем код, ответ придёт в пост плагина на форуме."),
     );
     separator(c);
     c.addTextDisplayComponents(
         text("## Good to know"),
         text([
-            "- **New versions:** make a new release on GitHub. I find it within a few hours, there is nothing to press.",
-            "- **A list of your own?** Send the raw link to its `.json` file, and all its plugins come in at once.",
+            "- **Your code is copied** into the catalog, and GitHub builds from it what people install. So they get exactly what we have read.",
+            "- **New versions:** raise the `version` on GitHub, and make a release if you use them. I find it within a few hours.",
             "- **Rights:** ask only for those your plugin needs. The more it can do, the longer we read.",
             "- **Themes** are not part of the catalog yet: make a post in <#" + config.channels.pluginSubmissions + ">.",
         ].join("\n")),
@@ -104,7 +105,7 @@ const rightsOf = (e: Entry) => (e.rights.length
     ? e.rights.map(r => `- \`${r}\`: ${MEANING[r] ?? "unknown"}`).join("\n")
     : "- none");
 
-function describe(f: Found): string {
+function describe(f: Pick<Found, "entry" | "fetch">): string {
     const e = f.entry;
     return [
         `### ${safe(e.name)} ${e.version}`,
@@ -118,7 +119,7 @@ function describe(f: Found): string {
 const form = () => new ModalBuilder().setCustomId(Id.Form).setTitle("Add a plugin").addLabelComponents(
     new LabelBuilder()
         .setLabel("Link on GitHub")
-        .setDescription("The repository with a release, one file of a release, or a raw .json list.")
+        .setDescription("The repository, or one folder in it.")
         .setTextInputComponent(new TextInputBuilder().setCustomId("link").setStyle(TextInputStyle.Short)
             .setPlaceholder("https://github.com/you/your-plugin").setMinLength(10).setMaxLength(300).setRequired(true)),
 );
@@ -138,13 +139,13 @@ async function read(i: ModalSubmitInteraction) {
     await i.deferReply({ flags: 64 });
     try {
         const found = await inspect(i.fields.getTextInputValue("link"), api());
-        const { plugins } = await list();
+        const plugins = await list();
         const waiting = getOpenSubmissions();
         for (const { entry } of found) {
             if (waiting.some(s => s.plugin_id === entry.id && s.user_id !== i.user.id)) throw new Problem(`Somebody else has sent in \`${entry.id}\`, and it waits for its review.`);
             const there = plugins.find(p => p.id === entry.id);
             if (!there) continue;
-            if (there.repo.toLowerCase() !== entry.repo.toLowerCase()) throw new Problem(`The id \`${entry.id}\` belongs to another plugin of the catalog. Give yours a different one.`);
+            if ((await originOf(entry.id))?.repo.toLowerCase() !== entry.repo.toLowerCase()) throw new Problem(`The id \`${entry.id}\` belongs to another plugin of the catalog. Give yours a different one.`);
             if (!isNewer(entry.version, there.version)) throw new Problem(`\`${entry.id}\` is in the catalog already, with version ${there.version}. Raise the version for an update.`);
         }
         drafts.set(i.user.id, { found, at: Date.now() });
@@ -153,7 +154,7 @@ async function read(i: ModalSubmitInteraction) {
             text(clip(found.map(describe).join("\n"), 3400)),
         );
         separator(c);
-        c.addTextDisplayComponents(text("-# The link, the texts and the rights become public on GitHub. Your Discord name does not, but the plugin's post in our forum mentions you."));
+        c.addTextDisplayComponents(text("-# A copy of the source goes into the public catalog on GitHub, under its own licence. Your Discord name does not, but the plugin's post in our forum mentions you."));
         c.addActionRowComponents(row(
             new ButtonBuilder().setCustomId(Id.Send).setStyle(ButtonStyle.Success).setLabel("Send it"),
             new ButtonBuilder().setCustomId(Id.Cancel).setStyle(ButtonStyle.Secondary).setLabel("Not yet"),
@@ -179,7 +180,7 @@ async function send(i: ButtonInteraction) {
     drafts.delete(i.user.id);
     await i.deferUpdate();
     try {
-        const pull = await openPull(draft.found.map(f => f.entry));
+        const pull = await openPull(draft.found);
         if (!pull) return void await i.editReply({ components: card("It is waiting already", "This version was sent in before. Somebody will read it.", COLOR_WARN).components });
         for (const { entry } of draft.found) addSubmission({ plugin_id: entry.id, version: entry.version, user_id: i.user.id, pull: pull.number });
         await i.editReply({ components: card("Thank you", `It waits for its review: ${pull.html_url}\nThe answer comes to its post in <#${config.channels.pluginSubmissions}>, with a mention.`, COLOR_OK).components });
@@ -316,20 +317,21 @@ async function ask(i: ButtonInteraction, id: string) {
     sending.add(i.user.id);
     await i.deferUpdate();
     try {
-        const e = (await list()).plugins.find(p => p.id === id);
+        const e = (await list()).find(p => p.id === id);
         if (!e) return void await i.editReply({ components: card("Not in the catalog", "This plugin is not in the catalog any more.", COLOR_WARN).components });
-        const owner = e.repo.split("/")[3]!;
+        const from = (await originOf(id))?.repo;
+        const owner = from?.split("/")[3];
         const issue = await github<Pull>("POST", "issues", {
             title: `Build ${e.id} into PhoeCord`,
             labels: [config.catalog.builtinLabel],
             assignees: config.catalog.assignees,
             body: `The author asks to have this plugin built into PhoeCord.
 
-- Source: ${e.repo}
+- Source: ${e.repo}${from ? `, from ${from}` : ""}
 - Version: ${e.version}
 - Rights: ${e.rights.map(r => `\`${r}\``).join(", ") || "none"}
 
-@${owner}: this was asked through PhoeCord's Discord, which does not prove who owns the repository. Please write here that you agree: the code becomes part of PhoeCord under GPL-3.0-or-later and may be changed, you are named as the author, and the plugin leaves the catalog.
+${owner ? `@${owner}: this` : "This"} was asked through PhoeCord's Discord, which does not prove who owns the repository. Please write here that you agree: the code becomes part of PhoeCord under GPL-3.0-or-later and may be changed, you are named as the author, and the plugin leaves the catalog.
 
 - [ ] The owner of the repository agreed in this issue.
 - [ ] People use it, and it fits PhoeCord.
@@ -357,7 +359,7 @@ async function ask(i: ButtonInteraction, id: string) {
 // GitHub
 
 interface Pull { number: number; html_url: string }
-interface List { $schema?: string; schema: number; plugins: Entry[] }
+interface List { plugins: Listed[] }
 
 const api = (): Record<string, string> => ({
     Accept: "application/vnd.github+json",
@@ -376,39 +378,57 @@ async function github<T>(method: string, path: string, body?: unknown): Promise<
         signal: AbortSignal.timeout(30_000),
     });
     if (!res.ok) throw new GitHubError(res.status, `${method} ${path}`);
-    return await res.json() as T;
+    return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-/** The list on main and the file's blob, which an edit has to name. */
-async function list(): Promise<List & { sha: string }> {
-    const file = await github<{ content: string; sha: string }>("GET", "contents/plugins.json?ref=main");
-    return { ...JSON.parse(Buffer.from(file.content, "base64").toString("utf8")) as List, sha: file.sha };
-}
-
-/** `old` with `entries` put in or in place of their earlier versions, sorted. A new version is not checked yet. */
-export function withEntries(old: Entry[], entries: Entry[]): Entry[] {
-    const ids = new Set(entries.map(e => e.id));
-    return [...old.filter(e => !ids.has(e.id)), ...entries].sort((a, b) => (a.id < b.id ? -1 : 1));
-}
-
-/** A pull request with the entries; nothing when these versions have one already, open or refused. */
-async function openPull(entries: Entry[]): Promise<Pull | undefined> {
-    const { sha, ...now } = await list();
-    const what = entries.map(e => `${e.id} ${e.version}`).join(", ");
-    const branch = `plugin/${entries.map(e => `${e.id}-${e.version.replace(/[^0-9A-Za-z.-]/g, "-")}`).join("_").slice(0, 120)}`;
-    const main = await github<{ object: { sha: string } }>("GET", "git/ref/heads/main");
+/** A file on main, nothing when it is not there. */
+async function file<T>(path: string): Promise<T | undefined> {
     try {
-        await github("POST", "git/refs", { ref: `refs/heads/${branch}`, sha: main.object.sha });
+        const { content } = await github<{ content: string }>("GET", `contents/${path}?ref=main`);
+        return JSON.parse(Buffer.from(content, "base64").toString("utf8")) as T;
+    } catch (err) {
+        if (err instanceof GitHubError && err.status === 404) return undefined;
+        throw err;
+    }
+}
+
+const list = async (): Promise<Listed[]> => (await file<List>("plugins.json"))?.plugins ?? [];
+const originOf = (id: string) => file<Origin>(`plugins/${id}/source.json`);
+
+interface Leaf { path: string; mode: string; type: string; sha: string }
+
+/** What a commit has to change: the plugin's files, and those of its last version that are gone. */
+export function leaves(old: Pick<Leaf, "path" | "type">[], found: Found[]) {
+    return found.flatMap(({ entry, files }) => {
+        const top = `plugins/${entry.id}/`;
+        return [
+            ...[...files].map(([n, content]) => ({ path: top + n, mode: "100644", type: "blob", content })),
+            ...old.filter(o => o.type === "blob" && o.path.startsWith(top) && !files.has(o.path.slice(top.length)))
+                .map(o => ({ path: o.path, mode: "100644", type: "blob", sha: null })),
+        ];
+    });
+}
+
+/** A pull request with the source; nothing when these versions have one already, open or refused. */
+async function openPull(found: Found[]): Promise<Pull | undefined> {
+    const entries = found.map(f => f.entry);
+    const now = await list();
+    const what = entries.map(e => `${e.id} ${e.version}`).join(", ");
+    const branch = `plugin/${entries.map(e => `${e.id}-${e.version}`).join("_").slice(0, 120)}`;
+    const title = clip(`${entries.some(e => now.some(p => p.id === e.id)) ? "Update" : "Add"} ${what}`, 200);
+    const main = (await github<{ object: { sha: string } }>("GET", "git/ref/heads/main")).object.sha;
+    const { tree: base } = await github<{ tree: { sha: string } }>("GET", `git/commits/${main}`);
+    const { tree: old } = await github<{ tree: Leaf[] }>("GET", `git/trees/${base.sha}?recursive=1`);
+    const tree = await github<{ sha: string }>("POST", "git/trees", { base_tree: base.sha, tree: leaves(old, found) });
+    const commit = await github<{ sha: string }>("POST", "git/commits", { message: title, tree: tree.sha, parents: [main] });
+    try {
+        await github("POST", "git/refs", { ref: `refs/heads/${branch}`, sha: commit.sha });
     } catch (err) {
         if (err instanceof GitHubError && err.status === 422) return undefined;
         throw err;
     }
-    const update = entries.some(e => now.plugins.some(p => p.id === e.id));
-    const title = clip(`${update ? "Update" : "Add"} ${what}`, 200);
     try {
-        const content = JSON.stringify({ ...now, plugins: withEntries(now.plugins, entries) }, null, 2) + "\n";
-        await github("PUT", "contents/plugins.json", { message: title, content: Buffer.from(content).toString("base64"), sha, branch });
-        const pull = await github<Pull>("POST", "pulls", { title, head: branch, base: "main", body: pullBody(now.plugins, entries) });
+        const pull = await github<Pull>("POST", "pulls", { title, head: branch, base: "main", body: pullBody(now, found) });
         await github("POST", `issues/${pull.number}/labels`, { labels: [config.catalog.label] }).catch(err => console.error("catalog: no label:", err));
         await github("POST", `issues/${pull.number}/assignees`, { assignees: config.catalog.assignees }).catch(err => console.error("catalog: nobody assigned:", err));
         return pull;
@@ -419,15 +439,53 @@ async function openPull(entries: Entry[]): Promise<Pull | undefined> {
     }
 }
 
-function pullBody(old: Entry[], entries: Entry[]): string {
+/**
+ * The list after a merge: the catalog's `publish` workflow leaves it on the branch `list`. It comes into main like
+ * everything else, by a pull request with a green check. Only a change of plugins.json alone is taken.
+ */
+export async function takeList() {
+    const [owner] = config.catalog.repo.split("/");
+    let [pull] = await github<Pull[]>("GET", `pulls?state=open&base=main&head=${owner}:${LIST}`);
+    if (!pull) {
+        const ahead = await github<{ ahead_by: number }>("GET", `compare/main...${LIST}`).catch(err => {
+            if (err instanceof GitHubError && err.status === 404) return { ahead_by: 0 };
+            throw err;
+        });
+        if (!ahead.ahead_by) return;
+        pull = await github<Pull>("POST", "pulls", {
+            title: "The list after the last merge", head: LIST, base: "main",
+            body: "Written by the `publish` workflow from the plugins that were merged. The bot merges it when the check is green.",
+        });
+        console.log(`catalog: a new list, ${pull.html_url}`);
+        return;
+    }
+    const now = await github<{ head: { sha: string }; mergeable_state: string }>("GET", `pulls/${pull.number}`);
+    const files = await github<{ filename: string }[]>("GET", `pulls/${pull.number}/files`);
+    if (files.length !== 1 || files[0]!.filename !== "plugins.json") throw new Error(`${pull.html_url} changes more than the list`);
+    if (now.mergeable_state === "clean") {
+        await github("PUT", `pulls/${pull.number}/merge`, { sha: now.head.sha, merge_method: "squash" });
+        await github("DELETE", `git/refs/heads/${LIST}`);
+        console.log("catalog: the new list is in");
+        return;
+    }
+    // A push of the workflow into an open pull request starts no check; opening it again does.
+    const runs = await github<{ total_count: number }>("GET", `actions/runs?event=pull_request&head_sha=${now.head.sha}`);
+    if (runs.total_count === 0) {
+        await github("PATCH", `pulls/${pull.number}`, { state: "closed" });
+        await github("PATCH", `pulls/${pull.number}`, { state: "open" });
+    }
+}
+
+const LIST = "list";
+
+function pullBody(old: Listed[], found: Found[]): string {
     const code = (s: string) => `\`${s.replace(/`/g, "'")}\``;
-    return entries.map(e => {
+    return found.map(({ entry: e, origin }) => {
         const before = old.find(p => p.id === e.id);
         const more = before ? e.rights.filter(r => !before.rights.includes(r)) : [];
         return [
             `### ${code(e.name)} ${e.version}`,
-            `- Source: ${e.repo}`,
-            `- File: ${e.download}`,
+            `- From: ${origin.repo}/tree/${origin.commit}`,
             `- Rights: ${e.rights.map(code).join(", ") || "none"}${more.length ? ` (**new: ${more.map(code).join(", ")}**)` : ""}`,
             ...(before ? [`- Before: ${before.version}`] : []),
         ].join("\n");
@@ -435,10 +493,11 @@ function pullBody(old: Entry[], entries: Entry[]): string {
 
 Sent in through PhoeCord's Discord. Before the merge:
 
-- [ ] The code at the release's tag was read, and it does what the description says and nothing else.
+- [ ] The code was read, and it does what the description says and nothing else.
 - [ ] Every right is needed. Nothing is sent anywhere the description does not name.
-- [ ] The package was built from that code.
-- [ ] \`"checked": true\` is added to the entry.
+- [ ] The licence lets us share it.
+
+After the merge GitHub builds the plugin and puts it into the list.
 `;
 }
 
@@ -447,7 +506,7 @@ Sent in through PhoeCord's Discord. Before the merge:
 
 type State = "waiting" | "listed" | "refused";
 
-export function post(e: Entry, sender: string | null, state: Exclude<State, "refused">) {
+export function post(e: Entry & Partial<Listed>, sender: string | null, state: Exclude<State, "refused">) {
     const what = state === "waiting" ? "sent in for review" : e.checked ? "checked by PhoeCord" : "not checked by PhoeCord";
     const c = container(state === "listed" ? COLOR_OK : COLOR_WARN).addTextDisplayComponents(
         text(`# ${safe(e.name)}`),
@@ -460,13 +519,13 @@ export function post(e: Entry, sender: string | null, state: Exclude<State, "ref
     const people = [...new Set([...(sender ? [sender] : []), ...config.catalog.reviewers])];
     c.addTextDisplayComponents(
         text(state === "listed"
-            ? `**Install:** the PhoeCord window, tab **Plugins**, **Catalog**, or \`phoecord install ${e.id}\`.\nQuestions and bugs of this plugin go right here.`
+            ? `**Install:** the **Catalog** page of PhoeCord, or \`phoecord install ${e.id}\`.\nQuestions and bugs of this plugin go right here.`
             : "It gets into the catalog after somebody of the team has read its code. The answer comes here."),
         text(`-# ${people.map(u => `<@${u}>`).join(" ")}`),
     );
     c.addActionRowComponents(row(
         linkButton("Source", e.repo),
-        ...(state === "listed" ? [linkButton("Download", e.download)] : []),
+        ...(state === "listed" && e.download ? [linkButton("Download", e.download)] : []),
         linkButton("The catalog", REPO_URL),
     ));
     return { ...v2(c), allowedMentions: { parse: [] as never[], users: people } };
@@ -590,8 +649,8 @@ async function decidePull(client: Client, r: Review) {
         const sender = senders.get(id) ?? had.sender;
         const hello = sender ? `<@${sender}>` : "";
         const lines = d.yes
-            ? [hello, had.listed_at ? "**Update all** in the PhoeCord window installs it." : "The plugin is in the catalog, everybody can install it now.", d.why]
-            : [hello, d.why, "Solve it, make a new release and send it in again."];
+            ? [hello, had.listed_at ? "Within half an hour **Update all** installs it." : "GitHub builds it now. Within half an hour everybody can install it from the catalog.", d.why]
+            : [hello, d.why, "Solve it, raise the version and send it in again."];
         if (!d.yes && !had.listed_at) await refusePost(client, had);
         await say(client, had.thread_id, card(`Version ${version} is ${d.yes ? "accepted" : "not accepted"}`, lines.filter(Boolean).join("\n"), d.yes ? COLOR_OK : COLOR_BAD, button),
             sender ? [sender] : [], !d.yes && !had.listed_at);
@@ -622,15 +681,16 @@ export async function decide(client: Client) {
     await decideBuiltin(client);
 }
 
-/** New releases of the plugins that are in the list. */
+/** New versions of the plugins that are in the list, in the repositories their copies are from. */
 async function findUpdates(client: Client) {
     if (!config.catalog.githubToken) return;
-    for (const e of (await list()).plugins) {
+    for (const e of await list()) {
         try {
-            const found = (await latest(e.repo, api(), e.id)).find(f => f.entry.id === e.id);
+            const from = await originOf(e.id);
+            const found = from && await newer(e.id, from, api());
             if (!found || !isNewer(found.entry.version, e.version)) continue;
-            const pull = await openPull([found.entry]);
-            if (pull) await callReviewers(client, [found], pull, "its new release on GitHub");
+            const pull = await openPull([found]);
+            if (pull) await callReviewers(client, [found], pull, "its new version on GitHub");
         } catch (err) {
             console.error(`catalog: no update read for ${e.id}:`, err instanceof Problem ? err.message : err);
         }
@@ -645,6 +705,7 @@ export function startCatalog(client: Client) {
         busy = true;
         // First who sent what: the posts name them.
         const known = await decide(client).then(() => true, err => console.error("catalog: decisions:", err));
+        if (config.catalog.githubToken) await takeList().catch(err => console.error("catalog: the list:", err));
         if (known) await updatePosts(client).catch(err => console.error("catalog: posts:", err));
         busy = false;
     };
