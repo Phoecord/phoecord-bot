@@ -1,4 +1,4 @@
-<p align="center"><strong>PhoeCord Bot</strong><br />Modmail and support bot for the <a href="https://discord.gg/cheterin">PhoeCord</a> Discord server.</p>
+<p align="center"><strong>PhoeCord Bot</strong><br />Modmail and support bot for the <a href="https://discord.gg/dV3pVd2aDY">PhoeCord</a> Discord server.</p>
 
 Built with discord.js 14 and Components V2. Tickets are private threads, state lives in a local SQLite file
 (Node's built-in `node:sqlite`, so there is nothing native to compile). Ideas follow
