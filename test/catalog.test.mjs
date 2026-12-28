@@ -9,7 +9,7 @@ import { test } from "node:test";
 process.env.CATALOG_GITHUB_TOKEN = "test";
 process.chdir(mkdtempSync(join(tmpdir(), "phoecord-bot-")));
 const db = await import("../dist/db.js");
-const { catalogPanel, decide, handleCatalog, post, updatePosts, withEntries } = await import("../dist/catalog.js");
+const { catalogPanel, decide, handleCatalog, leaves, post, takeList, updatePosts } = await import("../dist/catalog.js");
 
 const DAY = 24 * 60 * 60 * 1000;
 const entry = {
@@ -54,7 +54,7 @@ test("built-in: only the sender's own plugin, checked, after a week, once", asyn
         if (init.method === "POST") asked.push([String(url), JSON.parse(init.body)]);
         return Response.json(init.method === "POST"
             ? { number: 3, html_url: "https://github.com/x/issues/3" }
-            : { sha: "s", content: Buffer.from(JSON.stringify({ schema: 1, plugins: [entry] })).toString("base64") });
+            : { content: Buffer.from(JSON.stringify(String(url).includes("source.json") ? { repo: "https://github.com/you/hello", commit: "c" } : { schema: 1, plugins: [entry] })).toString("base64") });
     };
     try {
         assert.doesNotMatch(await press("9", "catalog:ask:hello"), /team knows/);
@@ -79,11 +79,44 @@ test("a stranger's text makes no link and calls nobody", () => {
     assert.match(words, /not checked by PhoeCord/);
 });
 
-test("the list stays sorted, a new version loses its mark", () => {
-    const now = withEntries([{ ...entry, checked: true }, { ...entry, id: "world" }], [{ ...entry, version: "1.0.1" }, { ...entry, id: "a" }]);
-    assert.deepEqual(now.map(e => e.id), ["a", "hello", "world"]);
-    assert.equal(now[1].checked, undefined);
-    assert.equal(now[1].version, "1.0.1");
+test("a new version takes the files away that are gone, and touches no other plugin", () => {
+    const old = ["plugins/hello/plugin.js", "plugins/hello/old.js", "plugins/hello_two/plugin.js", "README.md"].map(path => ({ path, type: "blob" }));
+    const files = new Map([["plugin.js", "new"], ["LICENSE", "MIT"]]);
+    assert.deepEqual(leaves([...old, { path: "plugins/hello/src", type: "tree" }], [{ entry, files }]).map(l => [l.path, l.content ?? l.sha]), [
+        ["plugins/hello/plugin.js", "new"], ["plugins/hello/LICENSE", "MIT"], ["plugins/hello/old.js", null],
+    ]);
+});
+
+test("the list comes in by a pull request with a green check, and only the list", async () => {
+    const real = globalThis.fetch;
+    let did = [];
+    let state = {};
+    globalThis.fetch = async (url, init) => {
+        const path = String(url).split("/phoecord-plugins/")[1];
+        if (init.method !== "GET") {
+            did.push(`${init.method} ${path}${init.body ? ` ${JSON.parse(init.body).state ?? ""}` : ""}`.trim());
+            return init.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({ number: 4, html_url: "x" });
+        }
+        const [, answer] = Object.entries({
+            "pulls?": state.open ? [{ number: 4, html_url: "x" }] : [], "compare/": state.ahead === undefined ? undefined : { ahead_by: state.ahead },
+            "pulls/4/files": (state.files ?? ["plugins.json"]).map(filename => ({ filename })),
+            "pulls/4": { head: { sha: "s" }, mergeable_state: state.mergeable }, "actions/runs": { total_count: state.runs ?? 1 },
+        }).find(([k]) => path.startsWith(k)) ?? [];
+        return answer === undefined ? new Response("", { status: 404 }) : Response.json(answer);
+    };
+    const run = async s => { did = []; state = s; await takeList(); return did; };
+    try {
+        assert.deepEqual(await run({}), [], "no branch");
+        assert.deepEqual(await run({ ahead: 0 }), []);
+        assert.deepEqual(await run({ ahead: 1 }), ["POST pulls"]);
+        assert.deepEqual(await run({ open: true, mergeable: "blocked" }), [], "the check runs or is red");
+        assert.deepEqual(await run({ open: true, mergeable: "blocked", runs: 0 }), ["PATCH pulls/4 closed", "PATCH pulls/4 open"]);
+        assert.deepEqual(await run({ open: true, mergeable: "clean" }), ["PUT pulls/4/merge", "DELETE git/refs/heads/list"]);
+        await assert.rejects(run({ open: true, mergeable: "clean", files: ["plugins.json", "scripts/check.py"] }), /more than the list/);
+        assert.deepEqual(did, []);
+    } finally {
+        globalThis.fetch = real;
+    }
 });
 
 test("the panel fits into a message", () => {

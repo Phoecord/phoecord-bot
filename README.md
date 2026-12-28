@@ -14,7 +14,7 @@ Built with discord.js 14 and Components V2. Tickets are private threads, state l
 | ❓ **FAQ** | `/faq` with search over the FAQ from the website |
 | 🛟 **Support** | `/support [user]` and the *Send to support* message menu point someone to the support channel |
 | 🔥 **Badges** | A panel with *Get my badge*, *Choose badges* and *Remove it*. Whoever presses the first is written into the public list PhoeCord shows badges from; roles add the special ones |
-| 🧩 **Plugins** | A panel with *Add a plugin* and *Make it built-in*. A link to GitHub becomes a pull request in the [catalog](https://github.com/phoecord/phoecord-plugins); every plugin in it gets a post in the forum, and new versions are found by themselves |
+| 🧩 **Plugins** | A panel with *Add a plugin* and *Make it built-in*. A link to GitHub becomes a pull request with the plugin's source in the [catalog](https://github.com/phoecord/phoecord-plugins); every plugin in it gets a post in the forum, and new versions are found by themselves |
 | 🔨 **Moderation** | `/ban`, `/unban`, `/mute`, `/prune`, `/slowmode`, all logged to the log channel |
 | 🚀 **Releases** | Polls GitHub every 5 minutes and posts new releases of `Nanda070/phoecord` to the releases channel and of `phoecord/phoecord-portable` to the same channel |
 

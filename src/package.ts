@@ -1,37 +1,44 @@
-// A plugin package from a link: where it may come from, and what its plugin.toml or the header of its .js file
-// says. Everything read here was written by strangers. PhoeCord itself tries the install in the catalog's CI
-// (phoecord/phoecord-plugins); this is for a quick answer to the author.
-import { createHash } from "node:crypto";
-import { unzipSync, type UnzipFileInfo } from "fflate";
+// A plugin's source behind a link: which folders of a repository are plugins, and what their plugin.toml or the header
+// of their .js file says. Everything read here was written by strangers. The catalog's own check
+// (phoecord/phoecord-plugins) builds and installs it; this is for a quick answer to the author.
+import { unzipSync } from "fflate";
 import { parse as parseToml } from "smol-toml";
 
 export const RIGHTS = ["kv", "notify", "emit_send", "guilds", "fetch", "rest", "emit_dispatch", "plugins", "data"] as const;
 /** Rights that act as the user on Discord, leave the computer or change other plugins. */
 export const RISKY: readonly string[] = ["rest", "emit_send", "fetch", "plugins"];
 
-const MAX_FILE = 32 * 1024 * 1024;
-const MAX_JS = 1024 * 1024;
-const MAX_LIST = 1024 * 1024;
-const MAX_TOML = 64 * 1024;
+const MAX_ZIP = 32 * 1024 * 1024;
+/** What the catalog takes of one plugin (scripts/plugins.py there). */
+const MAX_FILES = 300;
+const MAX_BYTES = 2 * 1024 * 1024;
 const OWNER = "[A-Za-z0-9-]+";
 const NAME = "[A-Za-z0-9._-]+";
 const FILE = "[A-Za-z0-9._%+()-]+";
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$/;
 
-/** One plugin as the catalog lists it. */
+/** One plugin, as it says itself. */
 export interface Entry {
     id: string;
     name: string;
     author: string;
     description: string;
     version: string;
+    rights: string[];
+    /** Where people read its source: the author's repository, or in the list its folder in the catalog. */
+    repo: string;
+}
+
+/** One plugin as the catalog lists it. */
+export interface Listed extends Entry {
     download: string;
     sha256: string;
-    rights: string[];
-    repo: string;
-    /** Somebody of the team read the code of this version. Never set here. */
+    /** Somebody of the team read the code of this version. */
     checked?: boolean;
 }
+
+/** Where the copy in the catalog is from: `source.json` in the plugin's folder. */
+export interface Origin { repo: string; commit: string; /** The plugin's folder there. */ path?: string }
 
 /** What a package says about itself. */
 export interface Manifest {
@@ -44,7 +51,8 @@ export interface Manifest {
     fetch: string[];
 }
 
-export interface Found { entry: Entry; fetch: string[] }
+/** `files` is what goes into plugins/<id>/ of the catalog, path to text. */
+export interface Found { entry: Entry; fetch: string[]; origin: Origin; files: Map<string, string> }
 
 /** A problem the author can do something about; its text is shown to them. */
 export class Problem extends Error {}
@@ -52,38 +60,38 @@ export class Problem extends Error {}
 // ---------------------------------------------------------------------------------------------------------------------
 // Links
 
-export type Link =
-    | { kind: "repo"; repo: string }
-    | { kind: "file"; repo: string; url: string }
-    | { kind: "list"; url: string };
+/** A repository, and with a longer link the branch, tag or commit and the folder in it. */
+export interface Link { repo: string; ref?: string; path: string }
 
-const at = (re: string) => new RegExp(`^${re}$`);
-const REPO = at(`https://github\\.com/(${OWNER})/(${NAME})(?:/releases(?:/latest)?)?/?`);
-const RELEASE = at(`https://github\\.com/(${OWNER})/(${NAME})/releases/download/${FILE}/${FILE}\\.(?:zip|js)`);
-const RAW = at(`https://raw\\.githubusercontent\\.com/(${OWNER})/(${NAME})/([^/?#]+)/(?:${FILE}/)*${FILE}\\.(zip|js|json)`);
+const at = (re: string) => new RegExp(`^https://github\\.com/(${OWNER})/(${NAME}?)(?:\\.git)?${re}/?$`);
+const REPO = at("(?:/releases(?:/latest)?)?");
+const TAG = at(`/releases/(?:tag|download)/(${FILE})(?:/${FILE})?`);
+const TREE = at(`/(?:tree|blob)/(${FILE})((?:/${FILE})*)`);
 
-/** What a link leads to. Only GitHub: a file there has a source beside it. */
+/** What a link leads to. Only GitHub: that is where the catalog takes sources from. */
 export function readLink(input: string): Link {
     const url = input.trim().replace(/^<|>$/g, "");
-    let m = RELEASE.exec(url);
-    if (m) return { kind: "file", repo: `https://github.com/${m[1]}/${m[2]}`, url };
-    m = RAW.exec(url);
-    if (m) {
-        if (m[4] === "json") return { kind: "list", url };
-        if (!/^[0-9a-f]{40}$/.test(m[3]!)) {
-            throw new Problem("That file can change under the same link. Put it into a GitHub release and send me the link to the repository.");
-        }
-        return { kind: "file", repo: `https://github.com/${m[1]}/${m[2]}`, url };
-    }
-    m = REPO.exec(url);
-    if (m) return { kind: "repo", repo: `https://github.com/${m[1]}/${m[2]!.replace(/\.git$/, "")}` };
-    throw new Problem("I need a link to a GitHub repository, to a `.zip` or `.js` file of a GitHub release, or to a raw `.json` list of plugins on GitHub.");
+    let m = REPO.exec(url);
+    if (m) return { repo: `https://github.com/${m[1]}/${m[2]}`, path: "" };
+    m = TAG.exec(url);
+    if (m) return { repo: `https://github.com/${m[1]}/${m[2]}`, ref: decode(m[3]!), path: "" };
+    m = TREE.exec(url);
+    if (m) return { repo: `https://github.com/${m[1]}/${m[2]}`, ref: decode(m[3]!), path: decode(m[4]!).slice(1) };
+    throw new Problem("I need a link to a GitHub repository, such as `https://github.com/you/your-plugin`, or to a folder in one.");
 }
 
-/** GitHub's own hosts: a release's file is served from a second one. */
-const HOSTS = ["github.com", "api.github.com", "raw.githubusercontent.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
+function decode(s: string): string {
+    try {
+        return decodeURIComponent(s);
+    } catch {
+        throw new Problem("The link is broken.");
+    }
+}
 
-export async function download(url: string, max: number, headers: Record<string, string> = {}): Promise<Uint8Array> {
+/** GitHub's own hosts: an archive is served from the second one. */
+const HOSTS = ["api.github.com", "codeload.github.com"];
+
+async function download(url: string, max: number, headers: Record<string, string> = {}): Promise<Uint8Array> {
     let next = new URL(url);
     for (let hop = 0; hop < 5; hop++) {
         if (next.protocol !== "https:" || !HOSTS.includes(next.hostname) || next.port) throw new Problem("The link leads away from GitHub.");
@@ -114,7 +122,7 @@ export async function download(url: string, max: number, headers: Record<string,
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// What the package says
+// What the plugin says about itself
 
 const TEXT_TAGS = ["name", "id", "version", "description", "vencord", "license"];
 const LIST_TAGS = ["author", "events", "rights", "fetch", "layers"];
@@ -147,38 +155,6 @@ export function readHeader(source: string): Record<string, unknown> {
     return out;
 }
 
-/** plugin.toml (or plugin.js) at the top of the archive or in one folder, unpacked alone. */
-function fromZip(bytes: Uint8Array): Record<string, unknown> {
-    const names: string[] = [];
-    const wanted = /^(?:[^/]+\/)?plugin\.(?:toml|js)$/;
-    let files: Record<string, Uint8Array>;
-    try {
-        files = unzipSync(bytes, {
-            filter: (f: UnzipFileInfo) => {
-                names.push(f.name);
-                return wanted.test(f.name) && !f.name.startsWith("__MACOSX/")
-                    && f.originalSize <= (f.name.endsWith(".js") ? MAX_JS : MAX_TOML);
-            },
-        });
-    } catch {
-        throw new Problem("The file is not a zip archive I can open.");
-    }
-    const found = Object.keys(files).sort((a, b) => a.length - b.length);
-    const toml = found.find(n => n.endsWith(".toml"));
-    const js = found.find(n => n.endsWith(".js"));
-    const text = (n: string) => new TextDecoder().decode(files[n]);
-    if (toml) {
-        if (!names.includes(toml.replace(/plugin\.toml$/, "plugin.wasm"))) throw new Problem("There is no `plugin.wasm` beside `plugin.toml` in the archive.");
-        try {
-            return parseToml(text(toml));
-        } catch (err) {
-            throw new Problem(`\`plugin.toml\` can't be read: ${clean(String((err as Error).message).split("\n")[0]!, 150)}`);
-        }
-    }
-    if (js) return readHeader(text(js));
-    throw new Problem("There is no `plugin.toml` in the archive. A `.zip` needs it at the top or in one folder, with `plugin.wasm` beside it.");
-}
-
 /** One line of plain text: no control or direction characters, no more than `max` characters. */
 export function clean(value: unknown, max: number): string {
     const line = (typeof value === "string" ? value : "").replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
@@ -208,88 +184,151 @@ export function readManifest(raw: Record<string, unknown>): Manifest {
     return m;
 }
 
-async function fromFile(repo: string, url: string): Promise<Found> {
-    const js = url.endsWith(".js");
-    const bytes = await download(url, js ? MAX_JS : MAX_FILE);
-    const m = readManifest(js ? readHeader(new TextDecoder().decode(bytes)) : fromZip(bytes));
-    const owner = repo.split("/")[3]!;
-    return {
-        entry: {
-            id: m.id, name: m.name, author: clean(m.authors.join(", "), 64) || owner, description: m.description, version: m.version,
-            download: url, sha256: createHash("sha256").update(bytes).digest("hex"), rights: m.rights, repo,
-        },
-        fetch: m.fetch,
-    };
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // What is behind a link
 
-interface Release { assets: { name: string; browser_download_url: string }[] }
+const MOST = 10;
+const NOT_SOURCE = /(?:^|\/)(?:\.git|\.github|\.vscode|\.idea|node_modules|target|dist|package|__MACOSX)\//;
+const LICENSE = /^(?:LICEN[SC]E|COPYING)(?:\.(?:md|txt))?$/i;
 
-/** The packages of a repository's latest release; of several, with `id`, those whose file is named after it. */
-export async function latest(repo: string, headers: Record<string, string>, id?: string): Promise<Found[]> {
-    let release: Release;
-    try {
-        release = JSON.parse(new TextDecoder().decode(
-            await download(`https://api.github.com/repos/${repo.split("/").slice(3).join("/")}/releases/latest`, 4 * 1024 * 1024, headers))) as Release;
-    } catch (err) {
-        if (err instanceof Problem) throw new Problem("I can't find a release in that repository. Make one on GitHub, put your plugin's `.zip` or `.js` file into it, and try again.");
-        throw err;
-    }
-    let files = release.assets.filter(a => /\.(zip|js)$/.test(a.name));
-    if (files.length > 1 && id) files = files.filter(a => a.name.startsWith(id));
-    if (!files.length) throw new Problem("The latest release has no `.zip` or `.js` file. Put your plugin into the release as one.");
-    if (files.length > MOST) throw new Problem(`The latest release has more than ${MOST} packages. Send me the links to the files, one by one.`);
-    const out: Found[] = [];
-    for (const f of files) {
+const json = async <T>(path: string, headers: Record<string, string>) =>
+    JSON.parse(new TextDecoder().decode(await download(`https://api.github.com/repos/${path}`, 4 * 1024 * 1024, headers))) as T;
+
+/** The commit people mean: the one in the link, else the latest release's, else the newest. */
+async function commitOf(link: Link, headers: Record<string, string>): Promise<Origin> {
+    const info = await json<{ html_url: string; full_name: string; default_branch: string }>(link.repo.split("/").slice(3).join("/"), headers);
+    let ref = link.ref;
+    if (!ref) {
         try {
-            const link = readLink(f.browser_download_url);
-            if (link.kind !== "file") throw new Problem("the file has a name I can't use: letters, digits, `.`, `_` and `-` only.");
-            out.push(await fromFile(link.repo, link.url));
+            ref = (await json<{ tag_name: string }>(`${info.full_name}/releases/latest`, headers)).tag_name;
         } catch (err) {
-            if (err instanceof Problem && files.length > 1) throw new Problem(`\`${clean(f.name, 80).replace(/`/g, "")}\`: ${err.message}`);
-            throw err;
+            if (!(err instanceof Problem)) throw err;
+            ref = info.default_branch;
         }
     }
-    return noDoubles(out);
+    const { sha } = await json<{ sha: string }>(`${info.full_name}/commits/${encodeURIComponent(ref)}`, headers);
+    return { repo: info.html_url, commit: sha };
 }
 
-const MOST = 10;
+const text = (bytes: Uint8Array): string | undefined => {
+    try {
+        const s = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        return s.includes("\0") ? undefined : s;
+    } catch {
+        return undefined;
+    }
+};
 
-function noDoubles(found: Found[]): Found[] {
+/** The repository's files at that commit, without the archive's own top folder. */
+async function sources(from: Origin, headers: Record<string, string>): Promise<Map<string, Uint8Array>> {
+    const zip = await download(`https://api.github.com/repos/${from.repo.split("/").slice(3).join("/")}/zipball/${from.commit}`, MAX_ZIP, headers);
+    let size = 0;
+    const files = unzipSync(zip, {
+        filter: f => {
+            const take = !f.name.endsWith("/") && !NOT_SOURCE.test(f.name) && f.originalSize <= MAX_BYTES;
+            if (take) size += f.originalSize;
+            if (size > 4 * MAX_ZIP) throw new Problem("The repository is too large. Put the plugin into one of its own.");
+            return take;
+        },
+    });
+    return new Map(Object.entries(files).map(([n, data]) => [n.slice(n.indexOf("/") + 1), data]));
+}
+
+const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
+
+/** A .js file whose header makes it a plugin; other scripts have no such header. */
+const isJsPlugin = (source: string) => /^\s*(?:\/\/[^\n]*\n\s*)*\/\*[\s\S]*?\*\//.exec(source.replace(/^\uFEFF/, ""))?.[0].match(/@(?:events|rights|setting|menu)\b/)
+    && /@name\b/.test(source);
+
+/** The plugins under `path`: every folder with a plugin.toml, and every .js file with a plugin's header. */
+export function pluginsIn(all: Map<string, Uint8Array>, from: Origin, path: string): Found[] {
+    const under = (n: string) => !path || n === path || n.startsWith(`${path.replace(/\/$/, "")}/`);
+    const tomls = [...all.keys()].filter(n => under(n) && /(?:^|\/)plugin\.toml$/.test(n));
+    const scripts = [...all.keys()].filter(n => under(n) && n.endsWith(".js") && !tomls.some(t => n.startsWith(folderOf(t))))
+        .filter(n => isJsPlugin(text(all.get(n)!) ?? ""));
+    const mains = [...tomls, ...scripts];
+    if (!mains.length) throw new Problem("I see no plugin there. It needs a `plugin.toml`, or a `.js` file that starts with `/** @name ... */`.");
+    if (mains.length > MOST) throw new Problem(`There are more than ${MOST} plugins. Send me links to their folders, one by one.`);
+    const found = mains.map(main => {
+        try {
+            return one(all, from, main, tomls);
+        } catch (err) {
+            if (err instanceof Problem && mains.length > 1) throw new Problem(`\`${clean(main, 80).replace(/`/g, "")}\`: ${err.message}`);
+            throw err;
+        }
+    });
     const twice = found.find((f, n) => found.findIndex(g => g.entry.id === f.entry.id) !== n);
     if (twice) throw new Problem(`\`${twice.entry.id}\` is there twice.`);
     return found;
 }
 
-/** Every plugin behind the link. A list's own words count for nothing: each package is read anew. */
+function one(all: Map<string, Uint8Array>, from: Origin, main: string, tomls: string[]): Found {
+    const folder = folderOf(main);
+    const source = text(all.get(main)!);
+    if (source === undefined) throw new Problem("the file is not text.");
+    const files = new Map<string, string>();
+    let raw: Record<string, unknown>;
+    if (main.endsWith(".js")) {
+        raw = readHeader(source);
+        files.set("plugin.js", source);
+    } else {
+        try {
+            raw = parseToml(source);
+        } catch (err) {
+            throw new Problem(`\`plugin.toml\` can't be read: ${clean(String((err as Error).message).split("\n")[0]!, 150)}`);
+        }
+        for (const [n, data] of all) {
+            // A plugin in a folder below is another plugin. What is no text (pictures, builds) stays behind.
+            if (!n.startsWith(folder) || tomls.some(t => folderOf(t) !== folder && folderOf(t).startsWith(folder) && n.startsWith(folderOf(t)))) continue;
+            const s = text(data);
+            if (s !== undefined) files.set(n.slice(folder.length), s);
+        }
+        const lock = files.has("Cargo.toml") ? "Cargo.lock" : files.has("package.json") ? "package-lock.json" : undefined;
+        if (!lock) throw new Problem("Beside `plugin.toml` there must be `Cargo.toml` (Rust) or `package.json` (TypeScript): the catalog builds the plugin from its source.");
+        if (!files.has(lock)) throw new Problem(`\`${lock}\` is missing. Build the plugin once and commit that file, so that everybody gets the same build.`);
+    }
+    // The two texts every plugin needs, beside it or at the top of the repository.
+    for (const [name, want] of [["README.md", /^README\.md$/i], ["LICENSE", LICENSE]] as const) {
+        if (files.has(name)) continue;
+        const n = [folder, ""].flatMap(at => [...all.keys()].filter(k => folderOf(k) === at && want.test(k.slice(at.length))))[0];
+        const s = n === undefined ? undefined : text(all.get(n)!);
+        if (s === undefined) {
+            throw new Problem(name === "LICENSE"
+                ? "There is no licence. Without one nobody may share your code: add a `LICENSE` file, MIT for example."
+                : "There is no `README.md`. A few lines on what the plugin does are enough.");
+        }
+        if (n!.startsWith(folder)) files.delete(n!.slice(folder.length));
+        files.set(name, s);
+    }
+    const origin = { ...from, ...(folder ? { path: folder.slice(0, -1) } : {}) };
+    files.set("source.json", `${JSON.stringify(origin, null, 2)}\n`);
+    if (files.size > MAX_FILES || [...files.values()].reduce((n, s) => n + Buffer.byteLength(s), 0) > MAX_BYTES) {
+        throw new Problem(`The plugin has more than ${MAX_FILES} files or ${MAX_BYTES / 1024 / 1024} MB of source.`);
+    }
+    const m = readManifest(raw);
+    return {
+        entry: {
+            id: m.id, name: m.name, author: clean(m.authors.join(", "), 64) || from.repo.split("/")[3]!, description: m.description,
+            version: m.version, rights: m.rights, repo: from.repo,
+        },
+        fetch: m.fetch, origin: from, files,
+    };
+}
+
+/** Every plugin behind the link. */
 export async function inspect(input: string, headers: Record<string, string>): Promise<Found[]> {
     const link = readLink(input);
-    if (link.kind === "repo") return latest(link.repo, headers);
-    if (link.kind === "file") return [await fromFile(link.repo, link.url)];
-    let list: { plugins?: unknown };
-    try {
-        list = JSON.parse(new TextDecoder().decode(await download(link.url, MAX_LIST))) as { plugins?: unknown };
-    } catch (err) {
-        if (err instanceof SyntaxError) throw new Problem("The list is not valid JSON.");
-        throw err;
-    }
-    const files = Array.isArray(list?.plugins) ? list.plugins.map(p => String((p as { download?: unknown } | null)?.download ?? "")) : [];
-    if (!files.length) throw new Problem("The list has no plugins. It needs the catalog's format: `{\"schema\": 1, \"plugins\": [...]}`.");
-    if (files.length > MOST) throw new Problem(`That is more than ${MOST} plugins at once. Send them in parts.`);
-    const out: Found[] = [];
-    for (const [n, url] of files.entries()) {
-        try {
-            const one = readLink(url);
-            if (one.kind !== "file") throw new Problem("its `download` must be a file of a GitHub release.");
-            out.push(await fromFile(one.repo, one.url));
-        } catch (err) {
-            if (err instanceof Problem) throw new Problem(`Plugin ${n + 1} of the list: ${err.message}`);
-            throw err;
-        }
-    }
-    return noDoubles(out);
+    const from = await commitOf(link, headers);
+    return pluginsIn(await sources(from, headers), from, link.path);
+}
+
+/** The plugin `id` as its repository has it now; nothing when that is the copy we have. */
+export async function newer(id: string, had: Origin, headers: Record<string, string>): Promise<Found | undefined> {
+    const from = await commitOf({ repo: had.repo, path: "" }, headers);
+    if (from.commit === had.commit) return undefined;
+    const all = await sources(from, headers);
+    // Only the plugin's own place: a mistake in another one of the repository is not its fault.
+    return pluginsIn(all, from, had.path ?? "").find(f => f.entry.id === id);
 }
 
 /** Whether version `a` comes after `b`. A version with `-` comes before the same one without. */
