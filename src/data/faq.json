@@ -89,7 +89,7 @@
       },
       {
         "q": "My antivirus flags `version.dll`.",
-        "a": "`version.dll` is PhoeCord's loader (the UI layer). If the file's hash matches `SHA256SUMS`, it is a false positive: tell us the release and the detection name in [Discord](https://discord.gg/cheterin) so it can be submitted to the vendor. If the hash does not match, do not run it and report it privately."
+        "a": "`version.dll` is PhoeCord's loader (the UI layer). If the file's hash matches `SHA256SUMS`, it is a false positive: tell us the release and the detection name in [Discord](https://discord.gg/dV3pVd2aDY) so it can be submitted to the vendor. If the hash does not match, do not run it and report it privately."
       },
       {
         "q": "Does it update itself?",
@@ -201,7 +201,7 @@
       },
       {
         "q": "How do I report a bug?",
-        "a": "Open an [issue](https://github.com/Nanda070/phoecord/issues) or ask in [Discord](https://discord.gg/cheterin). Say when it started (UTC), your Discord client and version, your PhoeCord version, what you see and what the log says."
+        "a": "Open an [issue](https://github.com/Nanda070/phoecord/issues) or ask in [Discord](https://discord.gg/dV3pVd2aDY). Say when it started (UTC), your Discord client and version, your PhoeCord version, what you see and what the log says."
       }
     ]
   },
