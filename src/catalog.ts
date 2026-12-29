@@ -1,10 +1,11 @@
 // The catalog of community plugins. "Add a plugin" in #plugins takes a link to GitHub, reads the source behind it and
 // opens a pull request that copies it into plugins/<id>/ of the public repository config.catalog.repo. A person of the
-// team reads the code and merges. GitHub Actions builds it there and writes the new list on the branch `list`, which
+// team reads the code and says yes or no. GitHub Actions builds it there and writes the new list on the branch `list`, which
 // comes into main as a pull request with a green check ([takeList]). Then the plugin gets a post in the forum.
 // New versions are looked for in the authors' own repositories and come as pull requests too.
 //
-// The rule on main holds for the bot as well: no code gets in without a person.
+// No code gets in without a person: the bot merges a plugin only for somebody of the team who pressed "Yes" on its card in
+// #plugin-reviews, and only what the card was about. GitHub's rules on main hold for it as well.
 import {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle,
     escapeMarkdown, type ButtonInteraction, type Client, type Interaction, type ModalSubmitInteraction, type StringSelectMenuInteraction,
@@ -16,7 +17,7 @@ import {
     setPluginPost, type PluginPost, type Review,
 } from "./db.js";
 import { clean, inspect, isNewer, newer, Problem, RISKY, type Entry, type Found, type Listed, type Origin } from "./package.js";
-import { card, clip, container, linkButton, row, separator, text, v2 } from "./util.js";
+import { card, clip, container, isStaff, linkButton, reasonForm, row, separator, text, v2 } from "./util.js";
 
 const enum Id {
     Add = "catalog:add",
@@ -27,6 +28,10 @@ const enum Id {
     Pick = "catalog:pick",
     /** With the plugin's id after it. */
     Ask = "catalog:ask:",
+    /** The team's answer, with the pull request's number after it. */
+    Yes = "catalog:yes:",
+    No = "catalog:no:",
+    Reason = "catalog:reason:",
 }
 
 /** The button that marks the panel's message ([panels.ts]). */
@@ -205,7 +210,20 @@ export async function handleCatalog(i: Interaction): Promise<boolean> {
         await pick(i);
         return true;
     }
+    if (i.isModalSubmit() && i.customId.startsWith(Id.Reason)) {
+        await refuse(i, Number(i.customId.slice(Id.Reason.length)));
+        return true;
+    }
     if (!i.isButton()) return false;
+    if (i.customId.startsWith(Id.Yes)) {
+        await accept(i, Number(i.customId.slice(Id.Yes.length)));
+        return true;
+    }
+    if (i.customId.startsWith(Id.No)) {
+        const pull = Number(i.customId.slice(Id.No.length));
+        if (await answerable(i, pull)) await i.showModal(reasonForm(Id.Reason + pull, "Say no to this plugin"));
+        return true;
+    }
     if (i.customId === Id.Builtin) {
         await i.reply(builtinCard(i.user.id));
         return true;
@@ -235,13 +253,18 @@ export async function handleCatalog(i: Interaction): Promise<boolean> {
 async function callReviewers(client: Client, found: Found[], pull: Pull, from: string) {
     const risky = [...new Set(found.flatMap(f => f.entry.rights))].filter(r => RISKY.includes(r));
     const c = container(risky.length ? COLOR_WARN : COLOR).addTextDisplayComponents(
-        text("## A plugin waits for its review"),
+        text(found.length > 1 ? `## ${found.length} plugins wait for their answer` : "## A plugin waits for its answer"),
+        text(`From ${from}`),
         text(clip(found.map(describe).join("\n"), 3000)),
-        text(`Sent in by ${from}`),
     );
     if (risky.length) c.addTextDisplayComponents(text(`**Read this one closely:** ${risky.map(r => `it ${MEANING[r]}`).join(", ")}.`));
     c.addTextDisplayComponents(text(config.catalog.reviewers.map(r => `<@${r}>`).join(" ")));
-    c.addActionRowComponents(row(linkButton("Pull request", pull.html_url), linkButton("Source", found[0]!.entry.repo)));
+    c.addActionRowComponents(row(
+        new ButtonBuilder().setCustomId(Id.Yes + pull.number).setStyle(ButtonStyle.Success).setLabel("Yes"),
+        new ButtonBuilder().setCustomId(Id.No + pull.number).setStyle(ButtonStyle.Danger).setLabel("No"),
+        linkButton("Read the code", `${pull.html_url}/files`),
+        linkButton("Source", found[0]!.entry.repo),
+    ));
     const thread = await tellTeam(client, `Review: ${found.map(f => `${f.entry.id} ${f.entry.version}`).join(", ")}`, c);
     addReview({ pull: pull.number, plugins: found.map(f => ({ id: f.entry.id, version: f.entry.version })), team_thread: thread });
 }
@@ -341,8 +364,8 @@ ${owner ? `@${owner}: this` : "This"} was asked through PhoeCord's Discord, whic
         await i.editReply({ components: card("The team knows", `Now say on GitHub that you agree: ${issue.html_url}`, COLOR_OK).components });
         const c = container(COLOR).addTextDisplayComponents(
             text("## An author wants a plugin built in"),
+            text(`From <@${i.user.id}>`),
             text(describe({ entry: e, fetch: [] })),
-            text(`Asked by <@${i.user.id}>`),
             text(config.catalog.reviewers.map(r => `<@${r}>`).join(" ")),
         );
         c.addActionRowComponents(row(linkButton("Issue", issue.html_url), linkButton("Source", e.repo)));
@@ -634,15 +657,85 @@ async function decisionOn(number: number) {
     return { yes, url: issue.html_url, closer: issue.closed_by?.login, why: reason ? `**Reason:** ${reason}` : yes ? "" : "No reason was written on GitHub. Ask here." };
 }
 
+/** Who pressed what, for the card: on GitHub it was the bot. */
+const answers = new Map<number, string>();
+const answering = new Set<number>();
+
+/** Whether this person may answer now; if not, they are told why. */
+async function answerable(i: ButtonInteraction | ModalSubmitInteraction, pull: number): Promise<boolean> {
+    const no = !isStaff(i.member) ? card("For the team", "Only the team can do this.", COLOR_BAD, [], true)
+        : !getReviews().some(r => r.pull === pull) || answering.has(pull) ? card("Too late", "This one has its answer already.", COLOR_WARN, [], true) : undefined;
+    if (no) await i.reply(no);
+    return !no;
+}
+
+/** Does `what` on GitHub for the person who pressed, then writes the answer everywhere. */
+async function answer(i: ButtonInteraction | ModalSubmitInteraction, pull: number, what: () => Promise<unknown>) {
+    if (!await answerable(i, pull)) return;
+    answering.add(pull);
+    try {
+        await i.deferReply({ flags: 64 });
+        answers.set(pull, i.user.id);
+        await what();
+        const r = getReviews().find(x => x.pull === pull);
+        if (r) await decidePull(i.client, r);
+        await i.editReply({ components: card("Done", "The answer is in the plugin's post too.", COLOR_OK).components, flags: 32768 });
+    } catch (err) {
+        answers.delete(pull);
+        if (!(err instanceof Problem)) console.error(`catalog: no answer to ${pull}:`, err);
+        await i.editReply({ components: card("That did not work", err instanceof Problem ? err.message : "GitHub did not answer as it should. Try again in a few minutes.", COLOR_WARN).components, flags: 32768 });
+    } finally {
+        answering.delete(pull);
+    }
+}
+
+const accept = (i: ButtonInteraction, pull: number) => answer(i, pull, async () => {
+    const now = await github<{ state: string; merged: boolean; head: { sha: string; ref: string }; mergeable_state: string }>("GET", `pulls/${pull}`);
+    if (now.state !== "open") return;
+    if (now.mergeable_state !== "clean") {
+        throw new Problem(now.mergeable_state === "dirty" ? "It does not fit onto the catalog any more. Look at the pull request."
+            : "Its check on GitHub is still running, or it is red. Look at the pull request, or press again in a minute.");
+    }
+    const commits = await github<unknown[]>("GET", `pulls/${pull}/commits`);
+    if (commits.length !== 1) throw new Problem("Somebody changed the pull request after it was sent in. Merge it on GitHub.");
+    await github("PUT", `pulls/${pull}/merge`, { sha: now.head.sha, merge_method: "squash" });
+    await github("DELETE", `git/refs/heads/${now.head.ref}`).catch(err => console.error("catalog: the branch stayed:", err));
+});
+
+const refuse = (i: ModalSubmitInteraction, pull: number) => answer(i, pull, async () => {
+    // The reason is read from there again ([reasonOf]). It calls nobody and links nothing.
+    await github("POST", `issues/${pull}/comments`, { body: i.fields.getTextInputValue("why").replace(/\s+/g, " ").replace(/[@#]/g, "$&\u200b") });
+    await github("PATCH", `issues/${pull}`, { state: "closed" });
+});
+
+/** The card after its answer: without the buttons. The thread under a message has the message's id. */
+async function closeCard(client: Client, r: Review, title: string, body: string, color: number, url: string) {
+    if (!r.team_thread) return;
+    try {
+        const ch = await client.channels.fetch(config.channels.reviews);
+        if (!ch?.isTextBased()) return;
+        await (await ch.messages.fetch(r.team_thread)).edit({ components: card(title, body, color, [linkButton("On GitHub", url)]).components });
+    } catch (err) {
+        console.error("catalog: the team's card not changed:", err);
+    }
+}
+
 async function decidePull(client: Client, r: Review) {
     const d = await decisionOn(r.pull);
-    if (!d) return;
+    // Of a button and the timer together one writes the answer.
+    if (!d || !getReviews().some(x => x.pull === r.pull)) return;
     const senders = new Map(getOpenSubmissions().filter(s => s.pull === r.pull).map(s => [s.plugin_id, s.user_id]));
     closeSubmissions(r.pull, d.yes ? "merged" : "refused");
     removeReview(r.pull);
     const what = r.plugins.map(p => `${p.id} ${p.version}`).join(", ");
     const button = [linkButton("On GitHub", d.url)];
-    await say(client, r.team_thread, card(d.yes ? "✅ Accepted" : "🚫 Not accepted", [what, d.closer ? `-# by ${safe(d.closer)}` : "", d.why].filter(Boolean).join("\n"), d.yes ? COLOR_OK : COLOR_BAD, button), [], true);
+    const by = answers.has(r.pull) ? `<@${answers.get(r.pull)}>` : d.closer ? safe(d.closer) : "";
+    answers.delete(r.pull);
+    const from = [...new Set(senders.values())].map(s => `<@${s}>`).join(", ");
+    await closeCard(client, r, d.yes ? "Plugin accepted" : "Plugin refused", [
+        `${what}${from ? `, from ${from}` : ""}${by ? `, ${d.yes ? "yes" : "no"} by ${by}` : ""}`, d.why,
+    ].filter(Boolean).join("\n"), d.yes ? COLOR_OK : COLOR_BAD, d.url);
+    await say(client, r.team_thread, card(d.yes ? "✅ Accepted" : "🚫 Not accepted", [what, by ? `-# by ${by}` : "", d.why].filter(Boolean).join("\n"), d.yes ? COLOR_OK : COLOR_BAD, button), [], true);
     for (const { id, version } of r.plugins) {
         const had = getPluginPosts().find(p => p.plugin_id === id);
         if (!had) continue;
@@ -690,7 +783,7 @@ async function findUpdates(client: Client) {
             const found = from && await newer(e.id, from, api());
             if (!found || !isNewer(found.entry.version, e.version)) continue;
             const pull = await openPull([found]);
-            if (pull) await callReviewers(client, [found], pull, "its new version on GitHub");
+            if (pull) await callReviewers(client, [found], pull, "its repository, where a new version came out");
         } catch (err) {
             console.error(`catalog: no update read for ${e.id}:`, err instanceof Problem ? err.message : err);
         }

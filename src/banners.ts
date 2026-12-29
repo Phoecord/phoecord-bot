@@ -3,7 +3,7 @@
 // post in the forum #banner-gallery and goes into the public repository config.banners.repo, which PhoeCord reads:
 //   banners.json       {"version": 1, "users": {"<key>": "<8 hex digits>.gif"}}
 //   <key>-<8 hex digits>.gif
-// The key is a hash of the user id, made the same way in PhoeCord (crates/phoecord-plugins/src/phoecord_banners.rs).
+// The key is a hash of the user id, made the same way in PhoeCord (crates/phoecord-plugins/src/usrbg.rs).
 // As with the badges, every update replaces the branch's only commit: a banner taken off does not stay in the history.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import {
 } from "./db.js";
 import { Problem } from "./package.js";
 import { MAX_BYTES, readPicture, type Ext } from "./picture.js";
-import { card, clip, container, isStaff, linkButton, row, separator, text, v2 } from "./util.js";
+import { card, clip, container, isStaff, linkButton, reasonForm, row, separator, text, v2 } from "./util.js";
 
 const enum Id {
     Set = "banners:set",
@@ -94,10 +94,6 @@ const reportForm = () => new ModalBuilder().setCustomId(Id.ReportForm).setTitle(
     new LabelBuilder().setLabel("What is wrong with it").setTextInputComponent(new TextInputBuilder().setCustomId("why").setStyle(TextInputStyle.Paragraph).setMinLength(3).setMaxLength(500).setRequired(true)),
 );
 
-const reasonForm = (id: string, title: string) => new ModalBuilder().setCustomId(id).setTitle(title).addLabelComponents(
-    new LabelBuilder().setLabel("Why").setDescription("The person reads this.")
-        .setTextInputComponent(new TextInputBuilder().setCustomId("why").setStyle(TextInputStyle.Paragraph).setMinLength(3).setMaxLength(500).setRequired(true)),
-);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Asking
