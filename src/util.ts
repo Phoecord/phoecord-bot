@@ -1,6 +1,6 @@
 import {
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, GuildMember, MessageFlags, PermissionFlagsBits,
-    SeparatorSpacingSize, TextDisplayBuilder, type APIInteractionGuildMember, type Client,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, GuildMember, LabelBuilder, MessageFlags, ModalBuilder,
+    PermissionFlagsBits, SeparatorSpacingSize, TextDisplayBuilder, TextInputBuilder, TextInputStyle, type APIInteractionGuildMember, type Client,
 } from "discord.js";
 import { COLOR, config } from "./config.js";
 
@@ -23,6 +23,12 @@ export function v2(c: ContainerBuilder, ephemeral = false) {
         allowedMentions: { parse: [] as never[] },
     } as const;
 }
+
+/** Asks somebody of the team why: field `why`. */
+export const reasonForm = (id: string, title: string) => new ModalBuilder().setCustomId(id).setTitle(title).addLabelComponents(
+    new LabelBuilder().setLabel("Why").setDescription("The person reads this.")
+        .setTextInputComponent(new TextInputBuilder().setCustomId("why").setStyle(TextInputStyle.Paragraph).setMinLength(3).setMaxLength(500).setRequired(true)),
+);
 
 /** A small one-card reply: title, body, optional buttons. */
 export function card(title: string, body: string, color: number = COLOR, buttons: ButtonBuilder[] = [], ephemeral = false) {

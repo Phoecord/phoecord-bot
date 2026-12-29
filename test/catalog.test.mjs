@@ -201,3 +201,67 @@ test("a decision comes with its reason to the team's thread and to the plugin's 
         globalThis.fetch = real;
     }
 });
+
+test("yes and no on the card: only the team, only a green check, once", async () => {
+    const { threads, client } = discord();
+    const { config } = await import("../dist/config.js");
+    const team = await (await client.channels.fetch("team")).send().then(m => m.startThread());
+    const cards = [];
+    const fetchChannel = client.channels.fetch;
+    client.channels.fetch = async id => (id === config.channels.reviews
+        ? { isTextBased: () => true, isSendable: () => true, messages: { fetch: async m => ({ edit: async b => void cards.push(m + JSON.stringify(b)) }) } } : fetchChannel(id));
+    const review = pull => {
+        db.addSubmission({ plugin_id: "pressed", version: "1.0.0", user_id: "5", pull });
+        db.addReview({ pull, plugins: [{ id: "pressed", version: "1.0.0" }], team_thread: team.id });
+    };
+    const act = async (customId, { staff = true, why } = {}) => {
+        const said = [];
+        const say = async b => void said.push(JSON.stringify(b));
+        await handleCatalog({
+            user: { id: "8" }, member: { roles: staff ? [config.roles.moderator] : [], permissions: "0" }, customId, client,
+            isModalSubmit: () => !!why, isButton: () => !why, isStringSelectMenu: () => false, fields: { getTextInputValue: () => why },
+            reply: say, editReply: say, showModal: say, deferReply: async () => {},
+        });
+        return said.join("\n");
+    };
+    const real = globalThis.fetch;
+    let did = [], pr = { state: "open", mergeable_state: "blocked", head: { sha: "s", ref: "plugin/pressed" } }, merged = false, comments = [];
+    globalThis.fetch = async (url, init) => {
+        const path = String(url).split("/phoecord-plugins/")[1];
+        if (init.method !== "GET") {
+            did.push(`${init.method} ${path}`);
+            if (init.method === "PUT") { assert.equal(JSON.parse(init.body).sha, "s"); pr = { ...pr, state: "closed" }; merged = true; }
+            if (init.method === "PATCH") pr = { ...pr, state: "closed" };
+            if (init.method === "POST") comments.push({ body: JSON.parse(init.body).body, author_association: "NONE", user: { login: "bot" } });
+            return init.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({});
+        }
+        if (path.endsWith("/commits")) return Response.json([{}]);
+        if (path.includes("/comments")) return Response.json(comments);
+        if (path.startsWith("pulls/")) return Response.json(pr);
+        return Response.json({ state: pr.state, closed_by: { login: "bot" }, html_url: "https://github.com/x/pull/20", pull_request: { merged_at: merged ? "today" : null } });
+    };
+    try {
+        review(20);
+        assert.match(await act("catalog:yes:20", { staff: false }), /For the team/);
+        assert.match(await act("catalog:reason:20", { staff: false, why: "bad" }), /For the team/);
+        assert.match(await act("catalog:yes:20"), /still running/);
+        assert.deepEqual(did, []);
+        pr.mergeable_state = "clean";
+        assert.match(await act("catalog:yes:20"), /Done/);
+        assert.deepEqual(did, ["PUT pulls/20/merge", "DELETE git/refs/heads/plugin/pressed"]);
+        assert.match(cards[0], new RegExp(`^${team.id}.*Plugin accepted.*from <@5>, yes by <@8>`));
+        assert.match(await act("catalog:yes:20"), /Too late/);
+
+        review(21);
+        [did, pr, merged] = [[], { ...pr, state: "open" }, false];
+        assert.match(await act("catalog:no:21"), /Say no to this plugin/);
+        assert.match(await act("catalog:reason:21", { why: "it reads @everyone" }), /Done/);
+        assert.deepEqual(did, ["POST issues/21/comments", "PATCH issues/21"]);
+        assert.ok(!comments[0].body.includes("@everyone"));
+        assert.match(cards[1], /Plugin refused.*no by <@8>.*it reads/);
+        assert.equal(cards.length, 2);
+        assert.equal(threads.size, 1);
+    } finally {
+        globalThis.fetch = real;
+    }
+});
