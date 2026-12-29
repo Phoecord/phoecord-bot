@@ -1,5 +1,6 @@
 // npm test: a banner's way from the picture to the list, with Discord and GitHub played and a database of its own.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,21 +75,21 @@ const client = {
     channels: {
         fetch: async id => {
             if (id === config.channels.bannerReviews) return { isSendable: () => true, send: async b => { sent.push(JSON.stringify(b)); return { id: `m${sent.length}` }; }, messages: { fetch: async () => message } };
-            if (id === config.channels.bannerGallery) return { type: ChannelType.GuildForum, threads: { create: async b => { assert.equal(b.appliedTags.length, 1); threads.push(b.name); posts.push(JSON.stringify(b.message)); return { id: "t1" }; } } };
+            if (id === config.channels.bannerGallery) return { type: ChannelType.GuildForum, threads: { create: async b => { assert.equal(b.appliedTags.length, 1); threads.push(b.name); posts.push(JSON.stringify(b.message)); return { id: `t${threads.length}` }; } } };
             return { isThread: () => true, archived: false, id, fetchStarterMessage: async () => message, setName: async n => void threads.push(`named ${n}`), setAppliedTags: async () => {}, delete: async () => void threads.push(`deleted ${id}`) };
         },
     },
 };
 /** Presses a button, or sends a form when `fields` are given; what the bot answered, as text. */
-async function act(user, customId, { team = false, file, why, whom, number } = {}) {
+async function act(user, customId, { team = false, file, files = file && [file], why, whom, number, what } = {}) {
     const said = [];
     const say = async b => void said.push(JSON.stringify(b));
-    const form = !!(file || why || number !== undefined);
+    const form = !!(files || why || what || number !== undefined);
     await handleBanners({
         user: { id: user, username: `user_${user}` }, customId, client, message: { id: "m1" },
         member: { roles: team ? [config.roles.moderator] : [], permissions: "0" },
         isButton: () => !form, isModalSubmit: () => form,
-        fields: { getUploadedFiles: () => (file ? { first: () => file } : null), getTextInputValue: name => (name === "why" ? why : number ?? ""), getSelectedUsers: () => ({ first: () => ({ id: whom }) }) },
+        fields: { getUploadedFiles: () => (files ? new Map(files.map((f, at) => [at, f])) : null), getStringSelectValues: () => what, getTextInputValue: name => (name === "why" ? why : number ?? ""), getSelectedUsers: () => (whom ? { first: () => ({ id: whom }) } : null) },
         reply: say, editReply: say, showModal: say, deferReply: async () => {}, deferUpdate: async () => {},
     });
     return said.join("\n");
@@ -102,7 +103,7 @@ test("from the picture to a yes, a new one, and off again", async t => {
     const file = { url: "https://cdn.example/x.png", size: 100 };
 
     assert.match(await act("1", "banners:form", { file }), /Thank you/);
-    const first = db.getBannerRequest("1");
+    const [first] = db.getBannerRequests("1");
     assert.match(sent[0], /waits for its answer.*attachment:\/\/banner-/s);
     assert.ok(existsSync(`data/banners/new-1-${first.hash}.png`));
     assert.match(await act("1", "banners:form", { file }), /One moment/, "not twice in a minute");
@@ -111,11 +112,12 @@ test("from the picture to a yes, a new one, and off again", async t => {
     assert.match(await act("1", yes), /For the team/, "nobody says yes to their own");
     assert.equal(db.getBanner("1"), undefined);
     await act("2", yes, { team: true });
-    assert.equal(db.getBanner("1").thread_id, "t1");
-    assert.equal(db.getBannerRequest("1"), undefined);
+    assert.equal(db.getBanner("1").hash, first.hash);
+    assert.equal(db.getGalleryBanner(first.hash).thread_id, "t1");
+    assert.deepEqual(db.getBannerRequests("1"), []);
     assert.deepEqual(threads, ["#1 user_1"]);
     assert.match(posts[0], /\*\*#1\*\*.*banners:use:1"/s);
-    assert.match(told[0][1], /Your banner is up/);
+    assert.match(told[0][1], /Your banner #1 is up/);
     assert.match(await act("2", yes, { team: true }), /Too late/, "a second yes does nothing");
 
     // Reported by somebody, and a forged button of theirs does nothing.
@@ -123,16 +125,22 @@ test("from the picture to a yes, a new one, and off again", async t => {
     assert.match(sent.at(-1), /was reported/);
     assert.match(await act("3", `banners:downreason:1:${first.hash}`, { why: "x" }), /For the team/);
     assert.match(await act("3", "banners:reportform", { why: "bad", whom: "4" }), /No banner of ours/);
+    assert.match(await act("3", "banners:reportform", { why: "bad" }), /Which one/);
+    assert.match(await act("3", "banners:reportform", { why: "bad", number: "#1" }), /Thank you/);
 
     // A refused one says why and leaves nothing behind.
     picture = png(700, 240);
     await act("4", "banners:form", { file });
-    const second = db.getBannerRequest("4");
+    const [second] = db.getBannerRequests("4");
     await act("2", `banners:reason:4:${second.hash}`, { team: true, why: "an advert" });
     assert.match(told.at(-1)[1], /an advert/);
     assert.equal(db.getBanner("4"), undefined);
 
-    assert.match(await act("1", "banners:remove"), /Removed/);
+    const form = await act("1", "banners:remove");
+    assert.match(form, /Take #1 off my profile.*Delete #1 from the gallery/s);
+    assert.match(await act("5", "banners:removeform", { what: [`gallery:${first.hash}`] }), /Removed/);
+    assert.ok(db.getGalleryBanner(first.hash), "nobody deletes another person's");
+    assert.match(await act("1", "banners:removeform", { what: ["worn", `gallery:${first.hash}`] }), /has no PhoeCord banner now/);
     assert.equal(threads.at(-1), "deleted t1");
     assert.deepEqual(readdirSync("data/banners"), []);
     assert.match(await act("1", "banners:remove"), /Nothing to remove/);
@@ -154,6 +162,42 @@ test("a banner is taken from USRBG for the person who asks", async t => {
     assert.match(await act("constructor", "banners:usrbg"), /no banner in USRBG/);
 });
 
+test("one person has many banners, and one of them on the profile", async t => {
+    const real = globalThis.fetch;
+    t.after(() => { globalThis.fetch = real; });
+    globalThis.fetch = async url => new Response(png(Number(new URL(url).searchParams.get("w")), 200));
+    const file = w => ({ url: `https://cdn.example/x.png?w=${w}`, size: 100 });
+
+    // Three at once: the small one is refused, the others wait together.
+    assert.match(await act("30", "banners:form", { files: [file(620), file(20), file(630)] }), /your 2 banners.*File 2: .*too small/s);
+    const waiting = db.getBannerRequests("30");
+    assert.equal(waiting.length, 2);
+    const made = threads.length;
+    for (const w of waiting) await act("2", `banners:yes:30:${w.hash}`, { team: true });
+    const [a, b] = db.getGalleryOf("30");
+    assert.deepEqual(threads.slice(made), [`#${db.bannerNumber(a.hash)} user_30`, `#${db.bannerNumber(b.hash)} user_30`]);
+    assert.notEqual(a.thread_id, b.thread_id, "each has a post of its own");
+    assert.equal(db.getBanner("30").hash, b.hash);
+
+    // Back to the first one: nothing leaves the gallery, and no file is lost.
+    assert.match(await act("30", `banners:use:${db.bannerNumber(a.hash)}`), /is yours/);
+    assert.equal(db.getBanner("30").hash, a.hash);
+    assert.equal(db.getGalleryOf("30").length, 2);
+    for (const one of [a, b]) assert.ok(existsSync(`data/banners/30-${one.hash}.png`));
+
+    // Off the gallery, still on the profile; then off the profile, and the file goes.
+    assert.match(await act("30", "banners:removeform", { what: [`gallery:${a.hash}`] }), /is still on your profile/);
+    assert.ok(existsSync(`data/banners/30-${a.hash}.png`));
+    await act("30", "banners:removeform", { what: ["worn"] });
+    assert.ok(!existsSync(`data/banners/30-${a.hash}.png`));
+    assert.ok(existsSync(`data/banners/30-${b.hash}.png`));
+
+    // What is in the gallery is not sent in again, and nobody has more than twenty.
+    assert.match(await act("31", "banners:form", { file: file(630) }), /in the gallery already/);
+    for (let n = 0; n < 19; n++) db.addToGallery({ user_id: "32", name: "x", hash: `full${n}`, ext: "png" }), db.bannerNumber(`full${n}`);
+    assert.match(await act("32", "banners:form", { files: [file(640), file(650)] }), /look at it.*File 2: You have 20 banners/s);
+});
+
 test("a banner of the gallery is taken by its number", async t => {
     const real = globalThis.fetch;
     t.after(() => { globalThis.fetch = real; });
@@ -162,7 +206,7 @@ test("a banner of the gallery is taken by its number", async t => {
     const file = { url: "https://cdn.example/x.png", size: 100 };
     const add = async user => {
         await act(user, "banners:form", { file });
-        const { hash } = db.getBannerRequest(user);
+        const { hash } = db.getBannerRequests(user)[0];
         await act("2", `banners:yes:${user}:${hash}`, { team: true });
         return { hash, number: db.bannerNumber(hash) };
     };
@@ -175,7 +219,7 @@ test("a banner of the gallery is taken by its number", async t => {
     assert.match(await act("22", `banners:use:${a.number}`), /is yours/);
     assert.match(await act("23", "banners:form", { number: `#${a.number}` }), /is yours/);
     assert.match(await act("23", "banners:form", { number: `${a.number}` }), /have it already/);
-    assert.equal(db.getBanner("22").thread_id, null);
+    assert.equal(db.getGalleryBanner(a.hash).user_id, "20");
     assert.ok(existsSync(`data/banners/22-${a.hash}.png`));
     assert.match(await act("24", "banners:form", { number: "999" }), /No such banner/);
     assert.match(await act("24", "banners:form", { number: "one" }), /Not a number/);
@@ -183,16 +227,12 @@ test("a banner of the gallery is taken by its number", async t => {
     assert.match(await act("24", "banners:form", { number: "1", file }), /One of the two/);
     assert.equal(db.getBanner("24"), undefined);
 
-    // Somebody with a post of their own is asked first.
-    assert.match(await act("21", `banners:use:${a.number}`), /banner of your own/);
-    assert.equal(db.getBanner("21").hash, b.hash);
-    assert.match(await act("21", `banners:useyes:${a.number}`), /is yours/);
-    assert.equal(threads.at(-1), "deleted t1");
-    assert.ok(!existsSync(`data/banners/21-${b.hash}.png`));
-    assert.match(await act("24", `banners:use:${b.number}`), /No such banner/, "its post is gone");
+    // Somebody with a banner of their own keeps it in the gallery.
+    assert.match(await act("21", `banners:use:${a.number}`), /is yours/);
+    assert.match(await act("24", `banners:use:${b.number}`), /is yours/);
 
     // The owner takes it off: the others keep it, nobody new gets it. The team takes it from all.
-    await act("20", "banners:remove");
+    await act("20", "banners:removeform", { what: ["worn", `gallery:${a.hash}`] });
     assert.equal(db.getBannersOf(a.hash).length, 3);
     assert.match(await act("24", `banners:use:${a.number}`), /No such banner/);
     const before = told.length;
@@ -200,4 +240,25 @@ test("a banner of the gallery is taken by its number", async t => {
     assert.deepEqual(db.getBannersOf(a.hash), []);
     assert.equal(told.length - before, 3);
     assert.equal(db.bannerNumber(a.hash), a.number, "the number is never given to another one");
+});
+
+test("the banners of before keep their posts", () => {
+    // What the migration in db.ts does, on rows as they were.
+    const at = mkdtempSync(join(tmpdir(), "phoecord-bot-"));
+    const old = `
+        const { DatabaseSync } = await import("node:sqlite");
+        const { mkdirSync } = await import("node:fs");
+        mkdirSync("data");
+        const d = new DatabaseSync("data/bot.sqlite3");
+        d.exec(\`CREATE TABLE banners (user_id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, ext TEXT NOT NULL, blob TEXT, thread_id TEXT);
+            CREATE TABLE banner_requests (user_id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, ext TEXT NOT NULL, message_id TEXT NOT NULL);
+            INSERT INTO banners VALUES ('1', 'a', 'h1', 'gif', 'sha', 'post'), ('2', 'b', 'h1', 'gif', 'sha', NULL);
+            INSERT INTO banner_requests VALUES ('3', 'c', 'h3', 'png', 'm3');\`);
+        d.close();
+        const db = await import(${JSON.stringify(new URL("../dist/db.js", import.meta.url).href)});
+        console.log(JSON.stringify([db.getGallery(), db.getBannersOf("h1").map(b => b.blob), db.getBannerRequests("3")]));`;
+    const [gallery, blobs, waiting] = JSON.parse(execFileSync(process.execPath, ["--no-warnings", "--input-type=module", "-e", old], { cwd: at, encoding: "utf8" }));
+    assert.deepEqual(gallery, [{ hash: "h1", user_id: "1", name: "a", ext: "gif", thread_id: "post" }]);
+    assert.deepEqual(blobs, ["sha", "sha"]);
+    assert.deepEqual(waiting, [{ user_id: "3", name: "c", hash: "h3", ext: "png", message_id: "m3" }]);
 });

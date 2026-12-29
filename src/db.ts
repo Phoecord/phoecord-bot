@@ -196,26 +196,65 @@ export function bannerNumber(hash: string): number {
     db.prepare("INSERT INTO banner_numbers (hash) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM banner_numbers WHERE hash = ?)").run(hash, hash);
     return (db.prepare("SELECT number FROM banner_numbers WHERE hash = ?").get(hash) as { number: number }).number;
 }
-/** The banner with this number that has a post in the gallery. */
-export const getBannerByNumber = (number: number) =>
-    db.prepare("SELECT b.* FROM banners b JOIN banner_numbers n ON n.hash = b.hash WHERE n.number = ? AND b.thread_id IS NOT NULL").get(number) as unknown as Banner | undefined;
-/** Everybody who has this picture now. */
-export const getBannersOf = (hash: string) => db.prepare("SELECT * FROM banners WHERE hash = ?").all(hash) as unknown as Banner[];
 
-/** A banner the team said yes to. `blob` is the picture's name on GitHub once it is there, `thread_id` its post,
- *  which a banner taken from the gallery does not have. */
-export interface Banner { user_id: string; name: string; hash: string; ext: Ext; blob: string | null; thread_id: string | null }
-/** A banner that waits for its answer; one per person. `message_id` is the team's card. */
-export interface BannerRequest { user_id: string; name: string; hash: string; ext: Ext; message_id: string }
+// Until 2026-12-29 a person had one banner, and one at most waited: a new one took its place and its post.
+db.exec(`
+CREATE TABLE IF NOT EXISTS banner_gallery (
+    hash       TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    ext        TEXT NOT NULL,
+    thread_id  TEXT
+);
+CREATE TABLE IF NOT EXISTS banner_waiting (
+    user_id    TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    hash       TEXT NOT NULL,
+    ext        TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    PRIMARY KEY (user_id, hash)
+);
+BEGIN;
+INSERT OR IGNORE INTO banner_gallery SELECT hash, user_id, name, ext, thread_id FROM banners WHERE thread_id IS NOT NULL;
+UPDATE banners SET thread_id = NULL;
+INSERT OR IGNORE INTO banner_waiting SELECT user_id, name, hash, ext, message_id FROM banner_requests;
+DELETE FROM banner_requests;
+COMMIT;
+`);
+
+/** A picture and whose it is. */
+export interface Picture { user_id: string; name: string; hash: string; ext: Ext }
+/** The banner on a person's profile. `blob` is the picture's name on GitHub once it is there. */
+export interface Banner extends Picture { blob: string | null }
+/** A banner the team said yes to, in the gallery; one person may have many. `thread_id` is its post. */
+export interface GalleryBanner extends Picture { thread_id: string | null }
+/** A banner that waits for its answer. `message_id` is the team's card. */
+export interface BannerRequest extends Picture { message_id: string }
+
 export const getBanners = () => db.prepare("SELECT * FROM banners").all() as unknown as Banner[];
 export const getBanner = (userId: string) => db.prepare("SELECT * FROM banners WHERE user_id = ?").get(userId) as unknown as Banner | undefined;
+/** Everybody who has this picture on the profile. */
+export const getBannersOf = (hash: string) => db.prepare("SELECT * FROM banners WHERE hash = ?").all(hash) as unknown as Banner[];
 export const setBanner = (b: Banner) =>
-    void db.prepare("INSERT OR REPLACE INTO banners (user_id, name, hash, ext, blob, thread_id) VALUES (?, ?, ?, ?, ?, ?)").run(b.user_id, b.name, b.hash, b.ext, b.blob, b.thread_id);
+    void db.prepare("INSERT OR REPLACE INTO banners (user_id, name, hash, ext, blob) VALUES (?, ?, ?, ?, ?)").run(b.user_id, b.name, b.hash, b.ext, b.blob);
 export const setBannerBlob = (userId: string, hash: string, blob: string) => void db.prepare("UPDATE banners SET blob = ? WHERE user_id = ? AND hash = ?").run(blob, userId, hash);
 export const forgetBlobs = () => void db.prepare("UPDATE banners SET blob = NULL").run();
-export const setBannerThread = (userId: string, threadId: string) => void db.prepare("UPDATE banners SET thread_id = ? WHERE user_id = ?").run(threadId, userId);
 export const removeBanner = (userId: string) => void db.prepare("DELETE FROM banners WHERE user_id = ?").run(userId);
-export const getBannerRequest = (userId: string) => db.prepare("SELECT * FROM banner_requests WHERE user_id = ?").get(userId) as unknown as BannerRequest | undefined;
+
+export const getGallery = () => db.prepare("SELECT * FROM banner_gallery").all() as unknown as GalleryBanner[];
+export const getGalleryBanner = (hash: string) => db.prepare("SELECT * FROM banner_gallery WHERE hash = ?").get(hash) as unknown as GalleryBanner | undefined;
+export const getGalleryByNumber = (number: number) =>
+    db.prepare("SELECT g.* FROM banner_gallery g JOIN banner_numbers n ON n.hash = g.hash WHERE n.number = ?").get(number) as unknown as GalleryBanner | undefined;
+export const getGalleryOf = (userId: string) =>
+    db.prepare("SELECT g.* FROM banner_gallery g JOIN banner_numbers n ON n.hash = g.hash WHERE g.user_id = ? ORDER BY n.number").all(userId) as unknown as GalleryBanner[];
+export const addToGallery = (b: Picture) =>
+    void db.prepare("INSERT OR IGNORE INTO banner_gallery (hash, user_id, name, ext) VALUES (?, ?, ?, ?)").run(b.hash, b.user_id, b.name, b.ext);
+export const setGalleryThread = (hash: string, threadId: string) => void db.prepare("UPDATE banner_gallery SET thread_id = ? WHERE hash = ?").run(threadId, hash);
+export const removeFromGallery = (hash: string) => void db.prepare("DELETE FROM banner_gallery WHERE hash = ?").run(hash);
+
+export const getBannerRequests = (userId: string) => db.prepare("SELECT * FROM banner_waiting WHERE user_id = ? ORDER BY rowid").all(userId) as unknown as BannerRequest[];
+export const getBannerRequest = (userId: string, hash: string) =>
+    db.prepare("SELECT * FROM banner_waiting WHERE user_id = ? AND hash = ?").get(userId, hash) as unknown as BannerRequest | undefined;
 export const setBannerRequest = (r: BannerRequest) =>
-    void db.prepare("INSERT OR REPLACE INTO banner_requests (user_id, name, hash, ext, message_id) VALUES (?, ?, ?, ?, ?)").run(r.user_id, r.name, r.hash, r.ext, r.message_id);
-export const removeBannerRequest = (userId: string) => void db.prepare("DELETE FROM banner_requests WHERE user_id = ?").run(userId);
+    void db.prepare("INSERT OR REPLACE INTO banner_waiting (user_id, name, hash, ext, message_id) VALUES (?, ?, ?, ?, ?)").run(r.user_id, r.name, r.hash, r.ext, r.message_id);
+export const removeBannerRequest = (userId: string, hash: string) => void db.prepare("DELETE FROM banner_waiting WHERE user_id = ? AND hash = ?").run(userId, hash);
