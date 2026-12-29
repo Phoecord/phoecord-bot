@@ -67,28 +67,28 @@ test("the panel fits what Discord takes", () => {
     assert.equal(body[0].components.at(-1).components.length, 4);
 });
 
-const sent = [], edits = [], told = [], threads = [];
+const sent = [], edits = [], told = [], threads = [], posts = [];
 const message = { edit: async b => void edits.push(JSON.stringify(b)) };
 const client = {
     users: { send: async (id, b) => void told.push([id, JSON.stringify(b)]) },
     channels: {
         fetch: async id => {
             if (id === config.channels.bannerReviews) return { isSendable: () => true, send: async b => { sent.push(JSON.stringify(b)); return { id: `m${sent.length}` }; }, messages: { fetch: async () => message } };
-            if (id === config.channels.bannerGallery) return { type: ChannelType.GuildForum, threads: { create: async b => { assert.equal(b.appliedTags.length, 1); threads.push(b.name); return { id: "t1" }; } } };
-            return { isThread: () => true, archived: false, id, fetchStarterMessage: async () => message, delete: async () => void threads.push(`deleted ${id}`) };
+            if (id === config.channels.bannerGallery) return { type: ChannelType.GuildForum, threads: { create: async b => { assert.equal(b.appliedTags.length, 1); threads.push(b.name); posts.push(JSON.stringify(b.message)); return { id: "t1" }; } } };
+            return { isThread: () => true, archived: false, id, fetchStarterMessage: async () => message, setName: async n => void threads.push(`named ${n}`), setAppliedTags: async () => {}, delete: async () => void threads.push(`deleted ${id}`) };
         },
     },
 };
 /** Presses a button, or sends a form when `fields` are given; what the bot answered, as text. */
-async function act(user, customId, { team = false, file, why, whom } = {}) {
+async function act(user, customId, { team = false, file, why, whom, number } = {}) {
     const said = [];
     const say = async b => void said.push(JSON.stringify(b));
-    const form = !!(file || why);
+    const form = !!(file || why || number !== undefined);
     await handleBanners({
         user: { id: user, username: `user_${user}` }, customId, client, message: { id: "m1" },
         member: { roles: team ? [config.roles.moderator] : [], permissions: "0" },
         isButton: () => !form, isModalSubmit: () => form,
-        fields: { getUploadedFiles: () => ({ first: () => file }), getTextInputValue: () => why, getSelectedUsers: () => ({ first: () => ({ id: whom }) }) },
+        fields: { getUploadedFiles: () => (file ? { first: () => file } : null), getTextInputValue: name => (name === "why" ? why : number ?? ""), getSelectedUsers: () => ({ first: () => ({ id: whom }) }) },
         reply: say, editReply: say, showModal: say, deferReply: async () => {}, deferUpdate: async () => {},
     });
     return said.join("\n");
@@ -113,7 +113,8 @@ test("from the picture to a yes, a new one, and off again", async t => {
     await act("2", yes, { team: true });
     assert.equal(db.getBanner("1").thread_id, "t1");
     assert.equal(db.getBannerRequest("1"), undefined);
-    assert.deepEqual(threads, ["user_1"]);
+    assert.deepEqual(threads, ["#1 user_1"]);
+    assert.match(posts[0], /\*\*#1\*\*.*banners:use:1"/s);
     assert.match(told[0][1], /Your banner is up/);
     assert.match(await act("2", yes, { team: true }), /Too late/, "a second yes does nothing");
 
@@ -151,4 +152,52 @@ test("a banner is taken from USRBG for the person who asks", async t => {
     assert.match(sent.at(-1), /taken from USRBG/);
     // A name every object has is not a person on the list.
     assert.match(await act("constructor", "banners:usrbg"), /no banner in USRBG/);
+});
+
+test("a banner of the gallery is taken by its number", async t => {
+    const real = globalThis.fetch;
+    t.after(() => { globalThis.fetch = real; });
+    let picture = png(600, 200);
+    globalThis.fetch = async () => new Response(picture);
+    const file = { url: "https://cdn.example/x.png", size: 100 };
+    const add = async user => {
+        await act(user, "banners:form", { file });
+        const { hash } = db.getBannerRequest(user);
+        await act("2", `banners:yes:${user}:${hash}`, { team: true });
+        return { hash, number: db.bannerNumber(hash) };
+    };
+    const a = await add("20");
+    picture = png(610, 200);
+    const b = await add("21");
+    assert.equal(b.number, a.number + 1);
+
+    // By the button, by the number with and without its sign; the post stays the first person's.
+    assert.match(await act("22", `banners:use:${a.number}`), /is yours/);
+    assert.match(await act("23", "banners:form", { number: `#${a.number}` }), /is yours/);
+    assert.match(await act("23", "banners:form", { number: `${a.number}` }), /have it already/);
+    assert.equal(db.getBanner("22").thread_id, null);
+    assert.ok(existsSync(`data/banners/22-${a.hash}.png`));
+    assert.match(await act("24", "banners:form", { number: "999" }), /No such banner/);
+    assert.match(await act("24", "banners:form", { number: "one" }), /Not a number/);
+    assert.match(await act("24", "banners:form", { number: "" }), /One of the two/);
+    assert.match(await act("24", "banners:form", { number: "1", file }), /One of the two/);
+    assert.equal(db.getBanner("24"), undefined);
+
+    // Somebody with a post of their own is asked first.
+    assert.match(await act("21", `banners:use:${a.number}`), /banner of your own/);
+    assert.equal(db.getBanner("21").hash, b.hash);
+    assert.match(await act("21", `banners:useyes:${a.number}`), /is yours/);
+    assert.equal(threads.at(-1), "deleted t1");
+    assert.ok(!existsSync(`data/banners/21-${b.hash}.png`));
+    assert.match(await act("24", `banners:use:${b.number}`), /No such banner/, "its post is gone");
+
+    // The owner takes it off: the others keep it, nobody new gets it. The team takes it from all.
+    await act("20", "banners:remove");
+    assert.equal(db.getBannersOf(a.hash).length, 3);
+    assert.match(await act("24", `banners:use:${a.number}`), /No such banner/);
+    const before = told.length;
+    await act("2", `banners:downreason:20:${a.hash}`, { team: true, why: "not theirs" });
+    assert.deepEqual(db.getBannersOf(a.hash), []);
+    assert.equal(told.length - before, 3);
+    assert.equal(db.bannerNumber(a.hash), a.number, "the number is never given to another one");
 });

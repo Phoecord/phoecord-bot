@@ -1,12 +1,12 @@
 // Banners of PhoeCord users. "Set my banner" in #banners takes a picture, "Take it from USRBG" the one a person already
 // has there (Vencord's banner plugin). Somebody of the team says yes or no in #banner-reviews. A banner with a yes gets a
-// post in the forum #banner-gallery and goes into the public repository config.banners.repo, which PhoeCord reads:
+// post in the forum #banner-gallery with a number, by which others can take it for themselves, and goes into the public repository config.banners.repo, which PhoeCord reads:
 //   banners.json       {"version": 1, "users": {"<key>": "<8 hex digits>.gif"}}
 //   <key>-<8 hex digits>.gif
 // The key is a hash of the user id, made the same way in PhoeCord (crates/phoecord-plugins/src/usrbg.rs).
 // As with the badges, every update replaces the branch's only commit: a banner taken off does not stay in the history.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import {
     AttachmentBuilder, ButtonBuilder, ButtonStyle, ChannelType, DiscordAPIError, FileUploadBuilder, LabelBuilder,
     MediaGalleryBuilder, ModalBuilder, RESTJSONErrorCodes, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder,
@@ -14,7 +14,7 @@ import {
 } from "discord.js";
 import { COLOR, COLOR_BAD, COLOR_OK, COLOR_WARN, config, guildUrl } from "./config.js";
 import {
-    forgetBlobs, getBan, getBanner, getBannerRequest, getBanners, getState, removeBanner, removeBannerRequest, setBanner,
+    bannerNumber, forgetBlobs, getBan, getBanner, getBannerByNumber, getBannerRequest, getBanners, getBannersOf, getState, removeBanner, removeBannerRequest, setBanner,
     setBannerBlob, setBannerRequest, setBannerThread, setState, type Banner, type BannerRequest,
 } from "./db.js";
 import { Problem } from "./package.js";
@@ -34,6 +34,10 @@ const enum Id {
     Reason = "banners:reason:",
     /** With the user and the picture after it. */
     Down = "banners:down:",
+    /** With the banner's number after it. */
+    Use = "banners:use:",
+    /** The same, once the person knows that their own banner and its post go. */
+    UseYes = "banners:useyes:",
     DownReason = "banners:downreason:",
 }
 
@@ -62,6 +66,11 @@ export function bannersPanel() {
             `3. After a yes it gets a post in <#${config.channels.bannerGallery}>, and PhoeCord shows it within an hour or two.`,
             "4. A new one replaces the old one. **Remove it** takes it off.",
         ].join("\n")),
+        text("## One from the gallery"),
+        text([
+            `Every banner in <#${config.channels.bannerGallery}> has a number. Press **Use this banner** under it, or **Set my banner** here and write the number. It needs no second look.`,
+            "-# У каждого баннера в галерее есть номер. Нажми под ним **Use this banner** или впиши номер в **Set my banner**.",
+        ].join("\n")),
     );
     separator(c);
     c.addTextDisplayComponents(
@@ -74,6 +83,7 @@ export function bannersPanel() {
         text(`Nudity and gore, hate, other people's private photos or data, and ads. Something like this in <#${config.channels.bannerGallery}>? Press **Report a banner**.`),
         text("## What becomes public"),
         text("The picture, with your name in the gallery. In PhoeCord's list it stands under a code made from your user ID."),
+        text("Anybody can take a banner from the gallery for their own profile, and keeps it when you take yours off. Don't send one you want to have alone."),
     );
     c.addActionRowComponents(row(
         new ButtonBuilder().setCustomId(Id.Set).setStyle(ButtonStyle.Primary).setLabel("Set my banner").setEmoji("🖼️"),
@@ -86,7 +96,9 @@ export function bannersPanel() {
 
 const pictureForm = () => new ModalBuilder().setCustomId(Id.Form).setTitle("Set my banner").addLabelComponents(
     new LabelBuilder().setLabel("Your banner").setDescription(`PNG, JPG or GIF, up to ${MAX_BYTES / 1_000_000} MB. Best 680 x 240.`)
-        .setFileUploadComponent(new FileUploadBuilder().setCustomId("file").setMinValues(1).setMaxValues(1).setRequired(true)),
+        .setFileUploadComponent(new FileUploadBuilder().setCustomId("file").setMinValues(0).setMaxValues(1).setRequired(false)),
+    new LabelBuilder().setLabel("Or a number from the gallery").setDescription("Every banner in #banner-gallery has one.")
+        .setTextInputComponent(new TextInputBuilder().setCustomId("number").setStyle(TextInputStyle.Short).setPlaceholder("#12").setMaxLength(10).setRequired(false)),
 );
 
 const reportForm = () => new ModalBuilder().setCustomId(Id.ReportForm).setTitle("Report a banner").addLabelComponents(
@@ -159,6 +171,25 @@ async function request(i: ButtonInteraction | ModalSubmitInteraction, picture: (
         const why = err instanceof Problem ? err.message : "Something did not answer as it should. Try again in a few minutes.";
         await i.editReply({ components: card("Not yet", why, COLOR_WARN).components, flags: 32768 });
     }
+}
+
+/** Gives a banner of the gallery to the person who asks. The team has said yes to the picture already. */
+async function use(i: ButtonInteraction | ModalSubmitInteraction, number: number, sure = false) {
+    const from = getBannerByNumber(number);
+    if (!from) return void await i.reply(card("No such banner", `There is no banner #${number} in <#${config.channels.bannerGallery}> now.`, COLOR_WARN, [], true));
+    const old = getBanner(i.user.id);
+    if (old?.hash === from.hash) return void await i.reply(card("You have it already", `Banner #${number} is on your profile.`, COLOR_WARN, [], true));
+    if (old?.thread_id && !sure) {
+        const yes = new ButtonBuilder().setCustomId(Id.UseYes + number).setStyle(ButtonStyle.Danger).setLabel("Replace mine");
+        return void await i.reply(card("You have a banner of your own", `Banner #${number} takes its place, and the post of yours leaves the gallery.`, COLOR_WARN, [yes], true));
+    }
+    copyFileSync(fileOf(from), fileOf({ ...from, user_id: i.user.id }));
+    setBanner({ user_id: i.user.id, name: i.user.username, hash: from.hash, ext: from.ext, blob: from.blob, thread_id: null });
+    publishSoon();
+    await i.reply(card(`Banner #${number} is yours`, "PhoeCord users see it on your profile within an hour or two.", COLOR_OK, [], true));
+    if (!old) return;
+    rmSync(fileOf(old), { force: true });
+    await deletePost(i.client, old);
 }
 
 const nameOf = (b: { hash: string; ext: string }) => `banner-${b.hash}.${b.ext}`;
@@ -237,11 +268,12 @@ async function accept(i: ButtonInteraction) {
     const old = getBanner(r.user_id);
     renameSync(fileOf(r, true), fileOf(r));
     setBanner({ user_id: r.user_id, name: r.name, hash: r.hash, ext: r.ext, blob: null, thread_id: old?.thread_id ?? null });
-    if (old) rmSync(fileOf(old), { force: true });
+    // The same picture may have come from the gallery in the meantime.
+    if (old && old.hash !== r.hash) rmSync(fileOf(old), { force: true });
     publishSoon();
     const banner = getBanner(r.user_id)!;
     const thread = await showInGallery(i.client, banner).catch(err => void console.error("banners: no post in the gallery:", err));
-    await closeCard(i.client, r.message_id, "Banner is up", `From <@${r.user_id}>, yes by <@${i.user.id}>${thread ? `\n${guildUrl(thread)}` : ""}`, COLOR_OK, banner);
+    await closeCard(i.client, r.message_id, "Banner is up", `From <@${r.user_id}>, yes by <@${i.user.id}>${thread ? `\n#${bannerNumber(r.hash)}, ${guildUrl(thread)}` : ""}`, COLOR_OK, banner);
     await tell(i.client, r.user_id, card("Your banner is up", "PhoeCord users see it on your profile within an hour or two.", COLOR_OK, thread ? [linkButton("Your post", guildUrl(thread))] : []));
 }
 
@@ -256,25 +288,32 @@ async function refuse(i: ModalSubmitInteraction) {
     await tell(i.client, r.user_id, card("Your banner was not taken", `The team said no:\n> ${why.replace(/\s+/g, " ")}\n\nYou can send another one in <#${config.channels.banners}>.`, COLOR_WARN));
 }
 
-/** Takes a banner off the profile, the gallery and the list. */
-async function takeDown(client: Client, b: Banner) {
-    removeBanner(b.user_id);
-    rmSync(fileOf(b), { force: true });
-    publishSoon();
+async function deletePost(client: Client, b: Banner) {
     if (b.thread_id) await client.channels.fetch(b.thread_id).then(async t => void await t?.delete()).catch(err => {
         if (!(err instanceof DiscordAPIError && err.code === RESTJSONErrorCodes.UnknownChannel)) console.error("banners: the post not deleted:", err);
     });
 }
 
+/** Takes a banner off the profile, the gallery and the list. */
+async function takeDown(client: Client, b: Banner) {
+    removeBanner(b.user_id);
+    rmSync(fileOf(b), { force: true });
+    publishSoon();
+    await deletePost(client, b);
+}
+
 async function removeByTeam(i: ModalSubmitInteraction) {
     const { user_id, hash } = parts(i.customId, Id.DownReason);
-    const b = getBanner(user_id);
-    if (b?.hash !== hash) return void await i.reply(gone());
+    // The picture goes from everybody who took it from the gallery too, even when its owner has another one by now.
+    const all = getBannersOf(hash);
+    if (!all.length) return void await i.reply(gone());
     await i.deferUpdate();
-    await takeDown(i.client, b);
+    for (const one of all) await takeDown(i.client, one);
     const why = i.fields.getTextInputValue("why").replace(/\s+/g, " ");
-    if (i.message) await closeCard(i.client, i.message.id, "Banner taken down", `Of <@${user_id}>, by <@${i.user.id}>\n> ${why}`, COLOR_BAD);
-    await tell(i.client, user_id, card("Your banner was taken down", `The team's reason:\n> ${why}`, COLOR_WARN));
+    const more = all.filter(one => one.user_id !== user_id).length;
+    const others = more ? `, and of ${more} more who took it` : "";
+    if (i.message) await closeCard(i.client, i.message.id, "Banner taken down", `Of <@${user_id}>${others}, by <@${i.user.id}>\n> ${why}`, COLOR_BAD);
+    for (const one of all) await tell(i.client, one.user_id, card("Your banner was taken down", `The team's reason:\n> ${why}`, COLOR_WARN));
 }
 
 async function report(i: ModalSubmitInteraction) {
@@ -297,7 +336,18 @@ export async function handleBanners(i: Interaction): Promise<boolean> {
     const id = i.customId;
     if (i.isModalSubmit()) {
         if (id === Id.Form) {
-            const file = i.fields.getUploadedFiles("file", true).first()!;
+            const file = i.fields.getUploadedFiles("file")?.first();
+            const number = i.fields.getTextInputValue("number").trim();
+            if (!file === !number) {
+                await i.reply(card("One of the two", "Pick a picture, or write the number of a banner from the gallery.", COLOR_WARN, [], true));
+                return true;
+            }
+            if (!file) {
+                const digits = /^#?\s*(\d{1,9})$/.exec(number)?.[1];
+                if (digits) await use(i, Number(digits));
+                else await i.reply(card("Not a number", "It looks like #12 and stands in the banner's post.", COLOR_WARN, [], true));
+                return true;
+            }
             await request(i, () => {
                 if (file.size > MAX_BYTES) throw new Problem(`The file is ${(file.size / 1_000_000).toFixed(1)} MB, and ${MAX_BYTES / 1_000_000} MB is the most.`);
                 return download(file.url, MAX_BYTES);
@@ -308,8 +358,10 @@ export async function handleBanners(i: Interaction): Promise<boolean> {
         else if (id.startsWith(Id.DownReason)) await removeByTeam(i);
         return true;
     }
-    if (id === Id.Set || id === Id.Usrbg || id === Id.Report) {
+    const taken = /^banners:use(yes)?:(\d{1,9})$/.exec(id);
+    if (taken || id === Id.Set || id === Id.Usrbg || id === Id.Report) {
         if (getBan(i.user.id)) await i.reply(card("You can't do this", "A moderator has blocked you from writing to the team.", COLOR_BAD, [], true));
+        else if (taken) await use(i, Number(taken[2]), !!taken[1]);
         else if (id === Id.Set) await i.showModal(pictureForm());
         else if (id === Id.Report) await i.showModal(reportForm());
         else await request(i, () => fromUsrbg(i.user.id), "taken from USRBG");
@@ -358,6 +410,11 @@ async function guide(client: Client) {
     );
     separator(c);
     c.addTextDisplayComponents(
+        text(`## Take one for yourself\nPress **Use this banner** under it, or write its number in ${banners}.`),
+        text(`-# Нажми под баннером **Use this banner** или впиши его номер в ${banners}.`),
+    );
+    separator(c);
+    c.addTextDisplayComponents(
         text(`## Before you comment\n- React to the ones you like, and be kind.\n- Something wrong with a banner? Report it in ${banners}.\n- Never give anybody your token.`),
         text(`-# Не груби. Если с баннером что-то не так, пожалуйся в ${banners}.`),
     );
@@ -379,24 +436,46 @@ async function guide(client: Client) {
 
 /** The banner's post in the forum: a new one, or the person's old one with the new picture; the thread's id. */
 async function showInGallery(client: Client, b: Banner): Promise<string> {
-    const c = container(COLOR).addMediaGalleryComponents(gallery(b));
-    c.addTextDisplayComponents(text(`Banner of <@${b.user_id}>`), text(`-# Everybody with PhoeCord sees it on the profile. Yours: <#${config.channels.banners}>`));
-    const body = { ...v2(c), files: [attach(b)] };
-    if (b.thread_id) {
-        const thread = await client.channels.fetch(b.thread_id).catch(() => null);
-        const first = thread?.isThread() ? await thread.fetchStarterMessage().catch(() => null) : null;
-        if (thread?.isThread() && first) {
-            if (thread.archived) await thread.setArchived(false);
-            await first.edit({ components: body.components, files: body.files, attachments: [] });
-            await thread.setAppliedTags([tagOf(b)]);
-            return thread.id;
-        }
-    }
+    const thread = await editPost(client, b);
+    if (thread) return thread;
     const forum = await client.channels.fetch(config.channels.bannerGallery);
     if (forum?.type !== ChannelType.GuildForum) throw new Error("the gallery is not a forum");
-    const thread = await forum.threads.create({ name: clip(b.name, 90), message: body, appliedTags: [tagOf(b)] });
-    setBannerThread(b.user_id, thread.id);
+    const made = await forum.threads.create({ name: titleOf(b), message: postOf(b), appliedTags: [tagOf(b)] });
+    setBannerThread(b.user_id, made.id);
+    return made.id;
+}
+
+const titleOf = (b: Banner) => clip(`#${bannerNumber(b.hash)} ${b.name}`, 90);
+
+function postOf(b: Banner) {
+    const number = bannerNumber(b.hash);
+    const c = container(COLOR).addMediaGalleryComponents(gallery(b));
+    c.addTextDisplayComponents(text(`**#${number}**, banner of <@${b.user_id}>`), text(`-# Everybody with PhoeCord sees it on the profile. Yours: <#${config.channels.banners}>`));
+    c.addActionRowComponents(row(new ButtonBuilder().setCustomId(Id.Use + number).setStyle(ButtonStyle.Primary).setLabel("Use this banner")));
+    return { ...v2(c), files: [attach(b)] };
+}
+
+/** Puts the banner into the person's old post, if there is one; its thread's id. */
+async function editPost(client: Client, b: Banner): Promise<string | undefined> {
+    const thread = b.thread_id ? await client.channels.fetch(b.thread_id).catch(() => null) : null;
+    const first = thread?.isThread() ? await thread.fetchStarterMessage().catch(() => null) : null;
+    if (!thread?.isThread() || !first) return undefined;
+    const { components, files } = postOf(b);
+    if (thread.archived) await thread.setArchived(false);
+    await first.edit({ components, files, attachments: [] });
+    if (thread.name !== titleOf(b)) await thread.setName(titleOf(b));
+    await thread.setAppliedTags([tagOf(b)]);
     return thread.id;
+}
+
+const POSTS = "banners_posts";
+/** Goes up when the posts look different: the ones there are edited once at the next start. */
+const POSTS_VERSION = "2";
+
+async function refreshPosts(client: Client) {
+    if (getState(POSTS) === POSTS_VERSION) return;
+    for (const b of getBanners()) if (b.thread_id && existsSync(fileOf(b))) await editPost(client, b);
+    setState(POSTS, POSTS_VERSION);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -485,5 +564,6 @@ function publishSoon() {
 
 export function startBanners(client: Client) {
     guide(client).catch(err => console.error("banners: no first post in the gallery:", err));
+    refreshPosts(client).catch(err => console.error("banners: the posts not changed:", err));
     publishSoon();
 }

@@ -185,9 +185,25 @@ CREATE TABLE IF NOT EXISTS banner_requests (
     ext        TEXT NOT NULL,
     message_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS banner_numbers (
+    number     INTEGER PRIMARY KEY AUTOINCREMENT,
+    hash       TEXT NOT NULL UNIQUE
+);
 `);
 
-/** A banner the team said yes to. `blob` is the picture's name on GitHub once it is there, `thread_id` its post. */
+/** The number of a picture the team said yes to: a new one gets the next. It stays the picture's for good. */
+export function bannerNumber(hash: string): number {
+    db.prepare("INSERT INTO banner_numbers (hash) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM banner_numbers WHERE hash = ?)").run(hash, hash);
+    return (db.prepare("SELECT number FROM banner_numbers WHERE hash = ?").get(hash) as { number: number }).number;
+}
+/** The banner with this number that has a post in the gallery. */
+export const getBannerByNumber = (number: number) =>
+    db.prepare("SELECT b.* FROM banners b JOIN banner_numbers n ON n.hash = b.hash WHERE n.number = ? AND b.thread_id IS NOT NULL").get(number) as unknown as Banner | undefined;
+/** Everybody who has this picture now. */
+export const getBannersOf = (hash: string) => db.prepare("SELECT * FROM banners WHERE hash = ?").all(hash) as unknown as Banner[];
+
+/** A banner the team said yes to. `blob` is the picture's name on GitHub once it is there, `thread_id` its post,
+ *  which a banner taken from the gallery does not have. */
 export interface Banner { user_id: string; name: string; hash: string; ext: Ext; blob: string | null; thread_id: string | null }
 /** A banner that waits for its answer; one per person. `message_id` is the team's card. */
 export interface BannerRequest { user_id: string; name: string; hash: string; ext: Ext; message_id: string }
