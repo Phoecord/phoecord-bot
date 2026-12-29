@@ -51,7 +51,7 @@ export function bannersPanel() {
     const c = container(COLOR).addTextDisplayComponents(
         text("# Profile banners"),
         text("A banner on your Discord profile without Nitro. Everybody with PhoeCord 1.6.19 or newer sees it. People without PhoeCord don't, and your profile itself does not change."),
-        text("-# Баннер в профиле без Nitro. Его видят все, у кого стоит PhoeCord 1.6.19 или новее. Без PhoeCord его не видно, сам профиль не меняется."),
+        text("-# Баннер в профиле без Nitro для всех, у кого PhoeCord. Нажми **Set my banner** и выбери картинку, бот напишет ответ."),
     );
     separator(c, true);
     c.addTextDisplayComponents(
@@ -62,18 +62,16 @@ export function bannersPanel() {
             `3. After a yes it gets a post in <#${config.channels.bannerGallery}>, and PhoeCord shows it within an hour or two.`,
             "4. A new one replaces the old one. **Remove it** takes it off.",
         ].join("\n")),
-        text("-# Нажми **Set my banner** и выбери картинку. Команда посмотрит, бот напишет ответ. Через час-два баннер увидят все с PhoeCord. **Remove it** убирает его."),
     );
     separator(c);
     c.addTextDisplayComponents(
         text("## Coming from Vencord?"),
         text("If you have a banner in USRBG already, press **Take it from USRBG**: the bot fetches it for you."),
-        text("-# Уже есть баннер в USRBG? Нажми **Take it from USRBG**, бот сам его заберёт."),
     );
     separator(c);
     c.addTextDisplayComponents(
         text("## What we say no to"),
-        text("Nudity and gore, hate, other people's private photos or data, and ads."),
+        text(`Nudity and gore, hate, other people's private photos or data, and ads. Something like this in <#${config.channels.bannerGallery}>? Its first post has **Report a banner**.`),
         text("## What becomes public"),
         text("The picture, with your name in the gallery. In PhoeCord's list it stands under a code made from your user ID."),
     );
@@ -81,7 +79,6 @@ export function bannersPanel() {
         new ButtonBuilder().setCustomId(Id.Set).setStyle(ButtonStyle.Primary).setLabel("Set my banner").setEmoji("🖼️"),
         new ButtonBuilder().setCustomId(Id.Usrbg).setStyle(ButtonStyle.Secondary).setLabel("Take it from USRBG"),
         new ButtonBuilder().setCustomId(Id.Remove).setStyle(ButtonStyle.Secondary).setLabel("Remove it"),
-        new ButtonBuilder().setCustomId(Id.Report).setStyle(ButtonStyle.Secondary).setLabel("Report a banner"),
         linkButton("Get PhoeCord", `${config.site}/download`),
     ));
     return v2(c);
