@@ -13,6 +13,7 @@ Built with discord.js 14 and Components V2. Tickets are private threads, state l
 | 🚫 **Modmail bans** | `/modmail ban @user [reason]` and `/modmail unban @user`, stored per user |
 | ❓ **FAQ** | `/faq` with search over the FAQ from the website |
 | 🛟 **Support** | `/support [user]` and the *Send to support* message menu point someone to the support channel |
+| 🖼️ **Banners** | Profile banners without Nitro. *Set my banner* takes a picture, *Take it from USRBG* the one a person has there; the team says yes or no in #banner-reviews, and a yes brings a post in #banner-gallery and a place in the public list PhoeCord reads |
 | 🔥 **Badges** | A panel with *Get my badge*, *Choose badges* and *Remove it*. Whoever presses the first is written into the public list PhoeCord shows badges from; roles add the special ones |
 | 🧩 **Plugins** | A panel with *Add a plugin* and *Make it built-in*. A link to GitHub becomes a pull request with the plugin's source in the [catalog](https://github.com/phoecord/phoecord-plugins); every plugin in it gets a post in the forum, and new versions are found by themselves |
 | 🔨 **Moderation** | `/ban`, `/unban`, `/mute`, `/prune`, `/slowmode`, all logged to the log channel |
@@ -39,7 +40,7 @@ cd phoecord-bot && npm ci && npm run build && npm start
 # detach with Ctrl+B, then D;  come back with: tmux attach -t phoecord-bot
 ```
 
-The bot posts its panels (modmail, badges and plugins) by itself, and anew at a start after they changed. Its status is *idle*, watching *modmail*.
+The bot posts its panels (modmail, badges, banners and plugins) by itself, and anew at a start after they changed. Its status is *idle*, watching *modmail*.
 
 ## Configuration
 

@@ -11,6 +11,12 @@ export const config = {
         modmail: "1575718931027591260",
         /** #badges: the badge panel. */
         badges: "1586153294278172713",
+        /** #banners: the banner panel. */
+        banners: "1587473271090315364",
+        /** The #banner-gallery forum: a post for each banner. */
+        bannerGallery: "1587473272524644372",
+        /** #banner-reviews, for the team: banners that wait for an answer, and reported ones. */
+        bannerReviews: "1587473274646823034",
         /** #plugins: the panel to add a plugin to the catalog. */
         plugins: "1586838345231892634",
         /** #plugin-reviews, for the team: plugins that wait for a review or that their authors want built in. */
@@ -70,6 +76,15 @@ export const config = {
         githubToken: process.env.BADGES_GITHUB_TOKEN ?? "",
         /** The server role behind each special badge; "" while there is none. */
         roles: { developer: "1575708728995348500", contributor: "1586152873698263141", bug_hunter: "1586152875078197363" },
+    },
+
+    banners: {
+        /** The public repository with banners.json and the pictures, which PhoeCord downloads. Nothing else is in it. */
+        repo: "phoecord/phoecord-banners",
+        /** The gallery's tags. */
+        tags: { gif: "1587474694326583380", picture: "1587474694326583381" },
+        /** The badges' token does when it reaches that repository. Only in the environment or in .env. */
+        githubToken: process.env.BANNERS_GITHUB_TOKEN || process.env.BADGES_GITHUB_TOKEN || "",
     },
 } as const;
 

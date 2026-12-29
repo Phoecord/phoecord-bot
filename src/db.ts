@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import type { Ext } from "./picture.js";
 
 mkdirSync("data", { recursive: true });
 export const db = new DatabaseSync("data/bot.sqlite3");
@@ -167,3 +168,38 @@ export const getOpenBuiltinRequests = () =>
     db.prepare("SELECT plugin_id, user_id, issue_url, team_thread FROM builtin_requests WHERE open = 1").all() as unknown as
         { plugin_id: string; user_id: string; issue_url: string; team_thread: string | null }[];
 export const closeBuiltinRequest = (pluginId: string) => void db.prepare("UPDATE builtin_requests SET open = 0 WHERE plugin_id = ?").run(pluginId);
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS banners (
+    user_id    TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    hash       TEXT NOT NULL,
+    ext        TEXT NOT NULL,
+    blob       TEXT,
+    thread_id  TEXT
+);
+CREATE TABLE IF NOT EXISTS banner_requests (
+    user_id    TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    hash       TEXT NOT NULL,
+    ext        TEXT NOT NULL,
+    message_id TEXT NOT NULL
+);
+`);
+
+/** A banner the team said yes to. `blob` is the picture's name on GitHub once it is there, `thread_id` its post. */
+export interface Banner { user_id: string; name: string; hash: string; ext: Ext; blob: string | null; thread_id: string | null }
+/** A banner that waits for its answer; one per person. `message_id` is the team's card. */
+export interface BannerRequest { user_id: string; name: string; hash: string; ext: Ext; message_id: string }
+export const getBanners = () => db.prepare("SELECT * FROM banners").all() as unknown as Banner[];
+export const getBanner = (userId: string) => db.prepare("SELECT * FROM banners WHERE user_id = ?").get(userId) as unknown as Banner | undefined;
+export const setBanner = (b: Banner) =>
+    void db.prepare("INSERT OR REPLACE INTO banners (user_id, name, hash, ext, blob, thread_id) VALUES (?, ?, ?, ?, ?, ?)").run(b.user_id, b.name, b.hash, b.ext, b.blob, b.thread_id);
+export const setBannerBlob = (userId: string, hash: string, blob: string) => void db.prepare("UPDATE banners SET blob = ? WHERE user_id = ? AND hash = ?").run(blob, userId, hash);
+export const forgetBlobs = () => void db.prepare("UPDATE banners SET blob = NULL").run();
+export const setBannerThread = (userId: string, threadId: string) => void db.prepare("UPDATE banners SET thread_id = ? WHERE user_id = ?").run(threadId, userId);
+export const removeBanner = (userId: string) => void db.prepare("DELETE FROM banners WHERE user_id = ?").run(userId);
+export const getBannerRequest = (userId: string) => db.prepare("SELECT * FROM banner_requests WHERE user_id = ?").get(userId) as unknown as BannerRequest | undefined;
+export const setBannerRequest = (r: BannerRequest) =>
+    void db.prepare("INSERT OR REPLACE INTO banner_requests (user_id, name, hash, ext, message_id) VALUES (?, ?, ?, ?, ?)").run(r.user_id, r.name, r.hash, r.ext, r.message_id);
+export const removeBannerRequest = (userId: string) => void db.prepare("DELETE FROM banner_requests WHERE user_id = ?").run(userId);
