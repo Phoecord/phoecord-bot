@@ -63,3 +63,16 @@ once a day. `badges` in `data/bot.sqlite3` holds who asked: back it up.
 
 Without the token the panel is there, but nothing can be sent in. `submissions`, `plugin_posts` and `builtin_requests` in
 `data/bot.sqlite3` hold who sent what: back it up.
+
+## 8. Banners
+
+1. `phoecord/phoecord-banners` is a public repository with a `main` branch. The bot replaces its only commit at every
+   change: `banners.json` and the pictures.
+2. The badges' token has to reach it, "Contents: read and write", or put one more into `.env` as `BANNERS_GITHUB_TOKEN`.
+3. The bot needs View Channel, Send Messages, Attach Files and Read Message History in #banners and #banner-reviews; in
+   the forum #banner-gallery also Send Messages in Threads and Manage Threads (it pins its first post and deletes the
+   post of a banner that was taken down). Only the team sees #banner-reviews.
+4. The channels and the forum's two tags are in `src/config.ts`.
+
+`data/banners` holds the pictures and `data/bot.sqlite3` who they belong to: back up both. USRBG's list is asked for only
+when somebody presses *Take it from USRBG*, once an hour at most.

@@ -1,0 +1,154 @@
+// npm test: a banner's way from the picture to the list, with Discord and GitHub played and a database of its own.
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
+import { ChannelType } from "discord.js";
+import { test } from "node:test";
+
+process.env.BANNERS_GITHUB_TOKEN = "test";
+process.chdir(mkdtempSync(join(tmpdir(), "phoecord-bot-")));
+const db = await import("../dist/db.js");
+const { config } = await import("../dist/config.js");
+const { readPicture } = await import("../dist/picture.js");
+const { bannerKey, bannerList, bannersPanel, handleBanners } = await import("../dist/banners.js");
+
+const chunk = (kind, data) => {
+    const head = Buffer.concat([Buffer.from(kind, "latin1"), data]);
+    const b = Buffer.alloc(8 + head.length);
+    b.writeUInt32BE(data.length, 0);
+    head.copy(b, 4);
+    b.writeUInt32BE(crc32(head), 4 + head.length);
+    return b;
+};
+function png(width, height, note = "") {
+    const size = Buffer.alloc(13);
+    size.writeUInt32BE(width, 0);
+    size.writeUInt32BE(height, 4);
+    size.set([8, 0, 0, 0, 0], 8);
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk("IHDR", size),
+        ...(note ? [chunk("tEXt", Buffer.from(note))] : []), chunk("IDAT", deflateSync(Buffer.alloc((width + 1) * height))), chunk("IEND", Buffer.alloc(0))]);
+}
+const segment = (kind, data) => {
+    const b = Buffer.alloc(4 + data.length);
+    b.set([0xff, kind]);
+    b.writeUInt16BE(data.length + 2, 2);
+    Buffer.from(data).copy(b, 4);
+    return b;
+};
+const jpg = Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xe0, Buffer.from("JFIF\0")), segment(0xe1, Buffer.from("Exif\0\0 at 40.4 N")),
+    segment(0xc0, Buffer.from([8, 0, 240, 2, 168, 1, 1, 0x11, 0])), segment(0xda, Buffer.from([1, 1, 0, 0, 63, 0])), Buffer.from([1, 2, 3, 0xff, 0xd9]), Buffer.from("trailing secret")]);
+
+test("a picture is known by its bytes and loses what a camera wrote", () => {
+    const p = readPicture(png(680, 240, "Location: home"));
+    assert.deepEqual([p.ext, p.width, p.height], ["png", 680, 240]);
+    assert.ok(!p.data.includes("home"));
+    assert.deepEqual(p.data, png(680, 240));
+    const j = readPicture(jpg);
+    assert.deepEqual([j.ext, j.width, j.height], ["jpg", 680, 240]);
+    assert.ok(j.data.includes("JFIF") && !j.data.includes("40.4") && !j.data.includes("secret"));
+    const gif = Buffer.concat([Buffer.from("GIF89a"), Buffer.from([0xa8, 2, 240, 0, 0, 0, 0, 0x3b])]);
+    assert.deepEqual([readPicture(gif).ext, readPicture(gif).width], ["gif", 680]);
+    for (const [bad, why] of [[Buffer.from("<svg onload=1>"), /Only PNG/], [png(20, 20), /too small/], [png(680, 240).subarray(0, 60), /broken/],
+        [jpg.subarray(0, 30), /broken/], [Buffer.alloc(6 * 1024 * 1024), /6\.0 MB/], [Buffer.alloc(0), /Only PNG/]]) assert.throws(() => readPicture(bad), why);
+});
+
+test("the list's keys never change", () => {
+    // The same as in PhoeCord's test.
+    assert.equal(bannerKey("5"), "6b23fe9b0ab99c5758e35ced488bfc25");
+    assert.equal(bannerList([{ user_id: "5", hash: "0123abcd", ext: "gif" }]), `{"version":1,"users":{"${bannerKey("5")}":"0123abcd.gif"}}`);
+});
+
+test("the panel fits what Discord takes", () => {
+    const body = JSON.parse(JSON.stringify(bannersPanel().components));
+    const texts = body[0].components.filter(c => c.type === 10).map(c => c.content).join("");
+    assert.ok(texts.length < 4000);
+    assert.equal(body[0].components.at(-1).components.length, 5);
+});
+
+const sent = [], edits = [], told = [], threads = [];
+const message = { edit: async b => void edits.push(JSON.stringify(b)) };
+const client = {
+    users: { send: async (id, b) => void told.push([id, JSON.stringify(b)]) },
+    channels: {
+        fetch: async id => {
+            if (id === config.channels.bannerReviews) return { isSendable: () => true, send: async b => { sent.push(JSON.stringify(b)); return { id: `m${sent.length}` }; }, messages: { fetch: async () => message } };
+            if (id === config.channels.bannerGallery) return { type: ChannelType.GuildForum, threads: { create: async b => { assert.equal(b.appliedTags.length, 1); threads.push(b.name); return { id: "t1" }; } } };
+            return { isThread: () => true, archived: false, id, fetchStarterMessage: async () => message, delete: async () => void threads.push(`deleted ${id}`) };
+        },
+    },
+};
+/** Presses a button, or sends a form when `fields` are given; what the bot answered, as text. */
+async function act(user, customId, { team = false, file, why, whom } = {}) {
+    const said = [];
+    const say = async b => void said.push(JSON.stringify(b));
+    const form = !!(file || why);
+    await handleBanners({
+        user: { id: user, username: `user_${user}` }, customId, client, message: { id: "m1" },
+        member: { roles: team ? [config.roles.moderator] : [], permissions: "0" },
+        isButton: () => !form, isModalSubmit: () => form,
+        fields: { getUploadedFiles: () => ({ first: () => file }), getTextInputValue: () => why, getSelectedUsers: () => ({ first: () => ({ id: whom }) }) },
+        reply: say, editReply: say, showModal: say, deferReply: async () => {}, deferUpdate: async () => {},
+    });
+    return said.join("\n");
+}
+
+test("from the picture to a yes, a new one, and off again", async t => {
+    const real = globalThis.fetch;
+    t.after(() => { globalThis.fetch = real; });
+    let picture = png(680, 240);
+    globalThis.fetch = async () => new Response(picture);
+    const file = { url: "https://cdn.example/x.png", size: 100 };
+
+    assert.match(await act("1", "banners:form", { file }), /Thank you/);
+    const first = db.getBannerRequest("1");
+    assert.match(sent[0], /waits for its answer.*attachment:\/\/banner-/s);
+    assert.ok(existsSync(`data/banners/new-1-${first.hash}.png`));
+    assert.match(await act("1", "banners:form", { file }), /One moment/, "not twice in a minute");
+
+    const yes = `banners:yes:1:${first.hash}`;
+    assert.match(await act("1", yes), /For the team/, "nobody says yes to their own");
+    assert.equal(db.getBanner("1"), undefined);
+    await act("2", yes, { team: true });
+    assert.equal(db.getBanner("1").thread_id, "t1");
+    assert.equal(db.getBannerRequest("1"), undefined);
+    assert.deepEqual(threads, ["user_1"]);
+    assert.match(told[0][1], /Your banner is up/);
+    assert.match(await act("2", yes, { team: true }), /Too late/, "a second yes does nothing");
+
+    // Reported by somebody, and a forged button of theirs does nothing.
+    assert.match(await act("3", "banners:reportform", { why: "bad", whom: "1" }), /Thank you/);
+    assert.match(sent.at(-1), /was reported/);
+    assert.match(await act("3", `banners:downreason:1:${first.hash}`, { why: "x" }), /For the team/);
+    assert.match(await act("3", "banners:reportform", { why: "bad", whom: "4" }), /No banner of ours/);
+
+    // A refused one says why and leaves nothing behind.
+    picture = png(700, 240);
+    await act("4", "banners:form", { file });
+    const second = db.getBannerRequest("4");
+    await act("2", `banners:reason:4:${second.hash}`, { team: true, why: "an advert" });
+    assert.match(told.at(-1)[1], /an advert/);
+    assert.equal(db.getBanner("4"), undefined);
+
+    assert.match(await act("1", "banners:remove"), /Removed/);
+    assert.equal(threads.at(-1), "deleted t1");
+    assert.deepEqual(readdirSync("data/banners"), []);
+    assert.match(await act("1", "banners:remove"), /Nothing to remove/);
+});
+
+test("a banner is taken from USRBG for the person who asks", async t => {
+    const real = globalThis.fetch;
+    t.after(() => { globalThis.fetch = real; });
+    const asked = [];
+    globalThis.fetch = async url => {
+        asked.push(String(url));
+        return String(url).endsWith("/users") ? Response.json({ endpoint: "https://u.example", bucket: "b", prefix: "v2/", users: { 7: "tag" } }) : new Response(png(680, 240));
+    };
+    assert.match(await act("8", "banners:usrbg"), /no banner in USRBG/);
+    assert.match(await act("7", "banners:usrbg"), /Thank you/);
+    assert.equal(asked.at(-1), "https://u.example/b/v2/7?tag");
+    assert.match(sent.at(-1), /taken from USRBG/);
+    // A name every object has is not a person on the list.
+    assert.match(await act("constructor", "banners:usrbg"), /no banner in USRBG/);
+});
