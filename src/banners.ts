@@ -71,7 +71,7 @@ export function bannersPanel() {
     separator(c);
     c.addTextDisplayComponents(
         text("## What we say no to"),
-        text(`Nudity and gore, hate, other people's private photos or data, and ads. Something like this in <#${config.channels.bannerGallery}>? Its first post has **Report a banner**.`),
+        text(`Nudity and gore, hate, other people's private photos or data, and ads. Something like this in <#${config.channels.bannerGallery}>? Press **Report a banner**.`),
         text("## What becomes public"),
         text("The picture, with your name in the gallery. In PhoeCord's list it stands under a code made from your user ID."),
     );
@@ -79,7 +79,7 @@ export function bannersPanel() {
         new ButtonBuilder().setCustomId(Id.Set).setStyle(ButtonStyle.Primary).setLabel("Set my banner").setEmoji("🖼️"),
         new ButtonBuilder().setCustomId(Id.Usrbg).setStyle(ButtonStyle.Secondary).setLabel("Take it from USRBG"),
         new ButtonBuilder().setCustomId(Id.Remove).setStyle(ButtonStyle.Secondary).setLabel("Remove it"),
-        linkButton("Get PhoeCord", `${config.site}/download`),
+        new ButtonBuilder().setCustomId(Id.Report).setStyle(ButtonStyle.Secondary).setLabel("Report a banner"),
     ));
     return v2(c);
 }
@@ -347,34 +347,24 @@ const tagOf = (b: { ext: Ext }) => (b.ext === "gif" ? config.banners.tags.gif : 
 
 const GUIDE = "banners_guide";
 
-/** The pinned first post of the gallery. As with the panels ([panels.ts]), a changed one is posted anew. */
+/** The pinned first post of the gallery: text alone, the buttons are in #banners. A changed one is posted anew ([panels.ts]). */
 async function guide(client: Client) {
+    const banners = `<#${config.channels.banners}>`;
     const c = container(COLOR).addTextDisplayComponents(
-        text("# Banners of PhoeCord users"),
-        text("Every banner here is on somebody's Discord profile, without Nitro. Everybody with PhoeCord sees it there."),
-        text("-# Каждый баннер отсюда стоит у кого-то в профиле, без Nitro. Его видят все, у кого есть PhoeCord."),
+        text("# Banners by users"),
+        text("Every banner has its own post here: whose it is and how it looks. People with PhoeCord see it on that person's profile."),
+        text("-# У каждого баннера тут свой пост: чей он и как выглядит. С PhoeCord он виден в профиле."),
     );
     separator(c);
     c.addTextDisplayComponents(
-        text(`## Your banner\nPress **Set my banner** here or in <#${config.channels.banners}>. After a yes from the team the post here comes by itself.`),
-        text(`-# Нажми **Set my banner** тут или в <#${config.channels.banners}>. Команда скажет «да», и пост появится сам.`),
+        text(`## Your banner\nAdd it in ${banners}, the post here comes by itself. Do not make one by hand.`),
+        text(`-# Добавляй баннер в ${banners}, пост тут появится сам.`),
     );
     separator(c);
     c.addTextDisplayComponents(
-        text("## Coming from Vencord?\nHave one in USRBG already? **Take it from USRBG** brings it here. To see everybody's USRBG banners too, turn on the plugin **USRBG** in PhoeCord."),
-        text("-# Баннер уже есть в USRBG? **Take it from USRBG** заберёт его. А чтобы видеть чужие баннеры из USRBG, включи плагин **USRBG**."),
+        text(`## Before you comment\n- React to the ones you like, and be kind.\n- Something wrong with a banner? Report it in ${banners}.\n- Never give anybody your token.`),
+        text(`-# Не груби. Если с баннером что-то не так, пожалуйся в ${banners}.`),
     );
-    separator(c);
-    c.addTextDisplayComponents(
-        text("## Please\n- React to the ones you like, and be kind in the comments.\n- No nudity, gore, hate, other people's private photos or ads.\n- Something wrong with a banner? **Report a banner** tells the team."),
-        text("-# Ставь реакции и не груби. Нельзя: голое тело, жесть, вражда, чужие личные фото, реклама. Если что-то не так, нажми **Report a banner**."),
-    );
-    c.addActionRowComponents(row(
-        new ButtonBuilder().setCustomId(Id.Set).setStyle(ButtonStyle.Primary).setLabel("Set my banner").setEmoji("🖼️"),
-        new ButtonBuilder().setCustomId(Id.Usrbg).setStyle(ButtonStyle.Secondary).setLabel("Take it from USRBG"),
-        new ButtonBuilder().setCustomId(Id.Report).setStyle(ButtonStyle.Secondary).setLabel("Report a banner"),
-        linkButton("Get PhoeCord", `${config.site}/download`),
-    ));
     const body = v2(c);
     const hash = createHash("sha256").update(JSON.stringify(body.components)).digest("hex");
     const [oldId, oldHash] = (getState(GUIDE) ?? "").split(":");
