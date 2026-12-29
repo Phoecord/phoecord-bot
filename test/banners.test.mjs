@@ -65,7 +65,7 @@ test("the panel fits what Discord takes", () => {
     const body = JSON.parse(JSON.stringify(bannersPanel().components));
     const texts = body[0].components.filter(c => c.type === 10).map(c => c.content).join("");
     assert.ok(texts.length < 4000);
-    assert.equal(body[0].components.at(-1).components.length, 4);
+    assert.equal(body[0].components.at(-1).components.length, 5);
 });
 
 const sent = [], edits = [], told = [], threads = [], posts = [];
@@ -137,10 +137,10 @@ test("from the picture to a yes, a new one, and off again", async t => {
     assert.equal(db.getBanner("4"), undefined);
 
     const form = await act("1", "banners:remove");
-    assert.match(form, /Take #1 off my profile.*Delete #1 from the gallery/s);
+    assert.match(form, /Take banner #1 off my profile.*Delete #1 from the gallery/s);
     assert.match(await act("5", "banners:removeform", { what: [`gallery:${first.hash}`] }), /Removed/);
     assert.ok(db.getGalleryBanner(first.hash), "nobody deletes another person's");
-    assert.match(await act("1", "banners:removeform", { what: ["worn", `gallery:${first.hash}`] }), /has no PhoeCord banner now/);
+    assert.match(await act("1", "banners:removeform", { what: ["worn:banner", `gallery:${first.hash}`] }), /has no PhoeCord banner now/);
     assert.equal(threads.at(-1), "deleted t1");
     assert.deepEqual(readdirSync("data/banners"), []);
     assert.match(await act("1", "banners:remove"), /Nothing to remove/);
@@ -169,7 +169,7 @@ test("one person has many banners, and one of them on the profile", async t => {
     const file = w => ({ url: `https://cdn.example/x.png?w=${w}`, size: 100 });
 
     // Three at once: the small one is refused, the others wait together.
-    assert.match(await act("30", "banners:form", { files: [file(620), file(20), file(630)] }), /your 2 banners.*File 2: .*too small/s);
+    assert.match(await act("30", "banners:form", { files: [file(620), file(20), file(630)] }), /your 2 pictures.*File 2: .*too small/s);
     const waiting = db.getBannerRequests("30");
     assert.equal(waiting.length, 2);
     const made = threads.length;
@@ -188,7 +188,7 @@ test("one person has many banners, and one of them on the profile", async t => {
     // Off the gallery, still on the profile; then off the profile, and the file goes.
     assert.match(await act("30", "banners:removeform", { what: [`gallery:${a.hash}`] }), /is still on your profile/);
     assert.ok(existsSync(`data/banners/30-${a.hash}.png`));
-    await act("30", "banners:removeform", { what: ["worn"] });
+    await act("30", "banners:removeform", { what: ["worn:banner"] });
     assert.ok(!existsSync(`data/banners/30-${a.hash}.png`));
     assert.ok(existsSync(`data/banners/30-${b.hash}.png`));
 
@@ -232,7 +232,7 @@ test("a banner of the gallery is taken by its number", async t => {
     assert.match(await act("24", `banners:use:${b.number}`), /is yours/);
 
     // The owner takes it off: the others keep it, nobody new gets it. The team takes it from all.
-    await act("20", "banners:removeform", { what: ["worn", `gallery:${a.hash}`] });
+    await act("20", "banners:removeform", { what: ["worn:banner", `gallery:${a.hash}`] });
     assert.equal(db.getBannersOf(a.hash).length, 3);
     assert.match(await act("24", `banners:use:${a.number}`), /No such banner/);
     const before = told.length;
@@ -258,7 +258,31 @@ test("the banners of before keep their posts", () => {
         const db = await import(${JSON.stringify(new URL("../dist/db.js", import.meta.url).href)});
         console.log(JSON.stringify([db.getGallery(), db.getBannersOf("h1").map(b => b.blob), db.getBannerRequests("3")]));`;
     const [gallery, blobs, waiting] = JSON.parse(execFileSync(process.execPath, ["--no-warnings", "--input-type=module", "-e", old], { cwd: at, encoding: "utf8" }));
-    assert.deepEqual(gallery, [{ hash: "h1", user_id: "1", name: "a", ext: "gif", thread_id: "post" }]);
+    assert.deepEqual(gallery, [{ hash: "h1", user_id: "1", name: "a", ext: "gif", thread_id: "post", kind: "banner" }]);
     assert.deepEqual(blobs, ["sha", "sha"]);
-    assert.deepEqual(waiting, [{ user_id: "3", name: "c", hash: "h3", ext: "png", message_id: "m3" }]);
+    assert.deepEqual(waiting, [{ user_id: "3", name: "c", hash: "h3", ext: "png", message_id: "m3", kind: "banner" }]);
+});
+
+test("a background for the whole profile goes the same way into a list of its own", async t => {
+    const real = globalThis.fetch;
+    t.after(() => { globalThis.fetch = real; });
+    globalThis.fetch = async () => new Response(png(600, 1000));
+    const file = { url: "https://cdn.example/x.png", size: 100 };
+    assert.match(await act("40", "banners:formprofile", { file }), /Thank you/);
+    const [r] = db.getBannerRequests("40");
+    assert.equal(r.kind, "profile");
+    assert.match(sent.at(-1), /A profile background waits/);
+    await act("2", `banners:yes:40:${r.hash}`, { team: true });
+    assert.equal(db.getWorn("profile", "40").hash, r.hash);
+    assert.equal(db.getWorn("banner", "40"), undefined, "the banner is left alone");
+    assert.match(threads.at(-1), /user_40 \(profile\)/);
+    assert.match(posts.at(-1), /profile background by.*Use this background/s);
+    const number = db.bannerNumber(r.hash);
+    // Somebody else takes it from the gallery: as their background, not their banner.
+    assert.match(await act("41", `banners:use:${number}`), /Profile background #\d+ is yours/);
+    assert.equal(db.getWorn("profile", "41").hash, r.hash);
+    assert.match(await act("40", "banners:remove"), /Take profile background #\d+ off my profile/);
+    await act("40", "banners:removeform", { what: ["worn:profile"] });
+    assert.equal(db.getWorn("profile", "40"), undefined);
+    assert.ok(db.getGalleryBanner(r.hash), "it stays in the gallery");
 });

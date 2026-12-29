@@ -16,9 +16,9 @@ import {
 } from "discord.js";
 import { COLOR, COLOR_BAD, COLOR_OK, COLOR_WARN, config, guildUrl } from "./config.js";
 import {
-    addToGallery, bannerNumber, forgetBlobs, getBan, getBanner, getBannerRequest, getBannerRequests, getBanners, getBannersOf, getGallery,
-    getGalleryBanner, getGalleryByNumber, getGalleryOf, getState, removeBanner, removeBannerRequest, removeFromGallery, setBanner, setBannerBlob,
-    setBannerRequest, setGalleryThread, setState, type BannerRequest, type GalleryBanner, type Picture,
+    addToGallery, bannerNumber, forgetAllBlobs, getAllWorn, getBan, getBanner, getBannerRequest, getBannerRequests, getGallery, getGalleryBanner,
+    getGalleryByNumber, getGalleryOf, getState, getWorn, getWornOf, removeBannerRequest, removeFromGallery, removeWorn, setBannerRequest,
+    setGalleryThread, setState, setWorn, setWornBlob, type BannerRequest, type GalleryBanner, type Kind, type Picture,
 } from "./db.js";
 import { Problem } from "./package.js";
 import { MAX_BYTES, readPicture, type Ext } from "./picture.js";
@@ -31,6 +31,9 @@ const enum Id {
     RemoveForm = "banners:removeform",
     Report = "banners:report",
     Form = "banners:form",
+    /** The same for the background of the whole profile card. */
+    SetProfile = "banners:setprofile",
+    FormProfile = "banners:formprofile",
     ReportForm = "banners:reportform",
     /** With the request's user and picture after it. */
     Yes = "banners:yes:",
@@ -54,8 +57,13 @@ const fileOf = (b: File, waiting = false) => `${DIR}/${waiting ? "new-" : ""}${b
 
 /** Deletes the picture once it is neither on the person's profile nor theirs in the gallery. */
 function cleanFile(b: File) {
-    if (getBanner(b.user_id)?.hash !== b.hash && getGalleryBanner(b.hash)?.user_id !== b.user_id) rmSync(fileOf(b), { force: true });
+    const worn = (["banner", "profile"] as const).some(kind => getWorn(kind, b.user_id)?.hash === b.hash);
+    if (!worn && getGalleryBanner(b.hash)?.user_id !== b.user_id) rmSync(fileOf(b), { force: true });
 }
+
+/** How a picture of `kind` is named to people. */
+const called = (kind: Kind = "banner") => (kind === "profile" ? "profile background" : "banner");
+const Called = (kind: Kind = "banner") => (kind === "profile" ? "Profile background" : "Banner");
 
 /** The most banners one person has in the gallery, the ones that wait included, and the most sent in at once. */
 const MOST = 20, AT_ONCE = 5;
@@ -78,6 +86,9 @@ export function bannersPanel() {
             `3. After a yes it gets a post in <#${config.channels.bannerGallery}>, and PhoeCord shows it within an hour or two.`,
             `4. You can have up to ${MOST} in the gallery. The newest one is on your profile, and **Use this banner** under another one switches. **Remove** takes them off.`,
         ].join("\n")),
+        text("## A background for the whole profile"),
+        text(`**Set my profile background** takes a picture for behind your whole profile card, not only the banner. Tall pictures look best, about 600 x 1000. The rest works the same way.`),
+        text("-# Фон на весь профиль, а не только баннер: кнопка **Set my profile background**."),
         text("## One from the gallery"),
         text([
             `Every banner in <#${config.channels.bannerGallery}> has a number. Press **Use this banner** under it, or **Set my banner** here and write the number. It needs no second look.`,
@@ -99,6 +110,7 @@ export function bannersPanel() {
     );
     c.addActionRowComponents(row(
         new ButtonBuilder().setCustomId(Id.Set).setStyle(ButtonStyle.Primary).setLabel("Set my banner").setEmoji("🖼️"),
+        new ButtonBuilder().setCustomId(Id.SetProfile).setStyle(ButtonStyle.Primary).setLabel("Set my profile background"),
         new ButtonBuilder().setCustomId(Id.Usrbg).setStyle(ButtonStyle.Secondary).setLabel("Take it from USRBG"),
         new ButtonBuilder().setCustomId(Id.Remove).setStyle(ButtonStyle.Secondary).setLabel("Remove"),
         new ButtonBuilder().setCustomId(Id.Report).setStyle(ButtonStyle.Secondary).setLabel("Report a banner"),
@@ -106,8 +118,8 @@ export function bannersPanel() {
     return v2(c);
 }
 
-const pictureForm = () => new ModalBuilder().setCustomId(Id.Form).setTitle("Set my banner").addLabelComponents(
-    new LabelBuilder().setLabel("Your banner").setDescription(`PNG, JPG or GIF, up to ${MAX_BYTES / 1_000_000} MB and ${AT_ONCE} at once. Best 680 x 240.`)
+const pictureForm = (kind: Kind = "banner") => new ModalBuilder().setCustomId(kind === "profile" ? Id.FormProfile : Id.Form).setTitle(`Set my ${called(kind)}`).addLabelComponents(
+    new LabelBuilder().setLabel(`Your ${called(kind)}`).setDescription(`PNG, JPG or GIF, up to ${MAX_BYTES / 1_000_000} MB and ${AT_ONCE} at once. Best ${kind === "profile" ? "600 x 1000" : "680 x 240"}.`)
         .setFileUploadComponent(new FileUploadBuilder().setCustomId("file").setMinValues(0).setMaxValues(AT_ONCE).setRequired(false)),
     new LabelBuilder().setLabel("Or a number from the gallery").setDescription("Every banner in #banner-gallery has one.")
         .setTextInputComponent(new TextInputBuilder().setCustomId("number").setStyle(TextInputStyle.Short).setPlaceholder("#12").setMaxLength(10).setRequired(false)),
@@ -162,9 +174,9 @@ async function fromUsrbg(userId: string): Promise<Buffer> {
 }
 
 /** One picture on its way to the team; what is wrong with it is a [Problem]. */
-async function ask(i: ButtonInteraction | ModalSubmitInteraction, picture: () => Promise<Buffer>, from: string) {
+async function ask(i: ButtonInteraction | ModalSubmitInteraction, picture: () => Promise<Buffer>, from: string, kind: Kind) {
     const p = readPicture(await picture());
-    const r: BannerRequest = { user_id: i.user.id, name: i.user.username, hash: createHash("sha256").update(p.data).digest("hex").slice(0, 8), ext: p.ext, message_id: "" };
+    const r: BannerRequest = { user_id: i.user.id, name: i.user.username, hash: createHash("sha256").update(p.data).digest("hex").slice(0, 8), ext: p.ext, message_id: "", kind };
     if (getGalleryBanner(r.hash)) throw new Problem(`This one is in the gallery already: write its number, #${bannerNumber(r.hash)}, in **Set my banner**.`);
     const waiting = getBannerRequests(r.user_id);
     if (waiting.some(w => w.hash === r.hash)) throw new Problem("This one is waiting for its answer already.");
@@ -175,7 +187,7 @@ async function ask(i: ButtonInteraction | ModalSubmitInteraction, picture: () =>
 }
 
 /** Puts the pictures in front of the team, one by one. The interaction is answered here. */
-async function request(i: ButtonInteraction | ModalSubmitInteraction, pictures: (() => Promise<Buffer>)[], from: string) {
+async function request(i: ButtonInteraction | ModalSubmitInteraction, pictures: (() => Promise<Buffer>)[], from: string, kind: Kind = "banner") {
     const wait = (lastTry.get(i.user.id) ?? 0) + COOLDOWN_MS - Date.now();
     if (wait > 0) return void await i.reply(card("One moment", `Try again in ${Math.ceil(wait / 1000)} seconds.`, COLOR_WARN, [], true));
     lastTry.set(i.user.id, Date.now());
@@ -184,7 +196,7 @@ async function request(i: ButtonInteraction | ModalSubmitInteraction, pictures: 
     let onlyWrongFiles = true;
     for (const [at, picture] of pictures.entries()) {
         try {
-            await ask(i, picture, from);
+            await ask(i, picture, from, kind);
         } catch (err) {
             if (!(err instanceof Problem)) {
                 onlyWrongFiles = false;
@@ -197,7 +209,7 @@ async function request(i: ButtonInteraction | ModalSubmitInteraction, pictures: 
     const sent = pictures.length - wrong.length;
     // A wrong file is no reason to wait.
     if (!sent && onlyWrongFiles) lastTry.delete(i.user.id);
-    const thanks = `Somebody of the team will look at ${sent > 1 ? `your ${sent} banners` : "it"}. The bot writes you the answer, if your direct messages are open.`;
+    const thanks = `Somebody of the team will look at ${sent > 1 ? `your ${sent} pictures` : "it"}. The bot writes you the answer, if your direct messages are open.`;
     await i.editReply({
         components: (sent ? card("Thank you", [thanks, ...wrong].join("\n"), wrong.length ? COLOR_WARN : COLOR_OK) : card("Not yet", wrong.join("\n"), COLOR_WARN)).components,
         flags: 32768,
@@ -206,10 +218,11 @@ async function request(i: ButtonInteraction | ModalSubmitInteraction, pictures: 
 
 /** Puts a picture of the gallery on a person's profile. The one that was there stays in the gallery, if it is there. */
 function wear(who: { id: string; username: string }, from: Picture) {
-    const old = getBanner(who.id);
+    const kind = from.kind ?? "banner";
+    const old = getWorn(kind, who.id);
     const mine = { user_id: who.id, name: who.username, hash: from.hash, ext: from.ext };
     if (fileOf(from) !== fileOf(mine)) copyFileSync(fileOf(from), fileOf(mine));
-    setBanner({ ...mine, blob: getBannersOf(from.hash).find(b => b.blob)?.blob ?? null });
+    setWorn(kind, { ...mine, blob: getWornOf(kind, from.hash).find(b => b.blob)?.blob ?? null });
     if (old) cleanFile(old);
     publishSoon();
 }
@@ -218,9 +231,9 @@ function wear(who: { id: string; username: string }, from: Picture) {
 async function use(i: ButtonInteraction | ModalSubmitInteraction, number: number) {
     const from = getGalleryByNumber(number);
     if (!from) return void await i.reply(card("No such banner", `There is no banner #${number} in <#${config.channels.bannerGallery}> now.`, COLOR_WARN, [], true));
-    if (getBanner(i.user.id)?.hash === from.hash) return void await i.reply(card("You have it already", `Banner #${number} is on your profile.`, COLOR_WARN, [], true));
+    if (getWorn(from.kind, i.user.id)?.hash === from.hash) return void await i.reply(card("You have it already", `${Called(from.kind)} #${number} is on your profile.`, COLOR_WARN, [], true));
     wear(i.user, from);
-    await i.reply(card(`Banner #${number} is yours`, "PhoeCord users see it on your profile within an hour or two.", COLOR_OK, [], true));
+    await i.reply(card(`${Called(from.kind)} #${number} is yours`, "PhoeCord users see it on your profile within an hour or two.", COLOR_OK, [], true));
 }
 
 const nameOf = (b: { hash: string; ext: string }) => `banner-${b.hash}.${b.ext}`;
@@ -235,7 +248,7 @@ async function reviews(client: Client) {
 }
 
 async function askTeam(client: Client, r: BannerRequest, about: string): Promise<string> {
-    const c = container(COLOR).addTextDisplayComponents(text("## A banner waits for its answer"), text(`From <@${r.user_id}> (${escapeMarkdown(r.name)})\n-# ${about}`));
+    const c = container(COLOR).addTextDisplayComponents(text(`## A ${called(r.kind)} waits for its answer`), text(`From <@${r.user_id}> (${escapeMarkdown(r.name)})\n-# ${about}`));
     c.addMediaGalleryComponents(gallery(r));
     c.addActionRowComponents(row(
         new ButtonBuilder().setCustomId(Id.Yes + tag(r)).setStyle(ButtonStyle.Success).setLabel("Yes"),
@@ -301,8 +314,8 @@ async function accept(i: ButtonInteraction) {
     const shown = getGalleryBanner(r.hash)!;
     wear({ id: r.user_id, username: r.name }, r);
     const thread = shown.thread_id ?? await showInGallery(i.client, shown).catch(err => void console.error("banners: no post in the gallery:", err));
-    await closeCard(i.client, r.message_id, "Banner is up", `From <@${r.user_id}>, yes by <@${i.user.id}>${thread ? `\n#${bannerNumber(r.hash)}, ${guildUrl(thread)}` : ""}`, COLOR_OK, r);
-    await tell(i.client, r.user_id, card(`Your banner #${bannerNumber(r.hash)} is up`, "PhoeCord users see it on your profile within an hour or two. Your other ones stay in the gallery: **Use this banner** under one puts it back.", COLOR_OK, thread ? [linkButton("Your post", guildUrl(thread))] : []));
+    await closeCard(i.client, r.message_id, `${Called(r.kind)} is up`, `From <@${r.user_id}>, yes by <@${i.user.id}>${thread ? `\n#${bannerNumber(r.hash)}, ${guildUrl(thread)}` : ""}`, COLOR_OK, r);
+    await tell(i.client, r.user_id, card(`Your ${called(r.kind)} #${bannerNumber(r.hash)} is up`, "PhoeCord users see it on your profile within an hour or two. Your other ones stay in the gallery: **Use this** under one puts it back.", COLOR_OK, thread ? [linkButton("Your post", guildUrl(thread))] : []));
 }
 
 async function refuse(i: ModalSubmitInteraction) {
@@ -312,8 +325,8 @@ async function refuse(i: ModalSubmitInteraction) {
     await i.deferUpdate();
     rmSync(fileOf(r, true), { force: true });
     const why = i.fields.getTextInputValue("why");
-    await closeCard(i.client, r.message_id, "Banner refused", `From <@${r.user_id}>, no by <@${i.user.id}>\n> ${clip(why.replace(/\s+/g, " "), 500)}`, COLOR_BAD);
-    await tell(i.client, r.user_id, card("Your banner was not taken", `The team said no:\n> ${why.replace(/\s+/g, " ")}\n\nYou can send another one in <#${config.channels.banners}>.`, COLOR_WARN));
+    await closeCard(i.client, r.message_id, `${Called(r.kind)} refused`, `From <@${r.user_id}>, no by <@${i.user.id}>\n> ${clip(why.replace(/\s+/g, " "), 500)}`, COLOR_BAD);
+    await tell(i.client, r.user_id, card(`Your ${called(r.kind)} was not taken`, `The team said no:\n> ${why.replace(/\s+/g, " ")}\n\nYou can send another one in <#${config.channels.banners}>.`, COLOR_WARN));
 }
 
 /** Takes a picture off the gallery, with its post. Who has it on the profile keeps it. */
@@ -325,9 +338,9 @@ async function leaveGallery(client: Client, b: GalleryBanner) {
     });
 }
 
-/** Takes the banner off a person's profile. */
-function takeOff(b: Picture) {
-    removeBanner(b.user_id);
+/** Takes the picture of `kind` off a person's profile. */
+function takeOff(b: Picture, kind: Kind = "banner") {
+    removeWorn(kind, b.user_id);
     cleanFile(b);
     publishSoon();
 }
@@ -335,13 +348,14 @@ function takeOff(b: Picture) {
 async function removeByTeam(i: ModalSubmitInteraction) {
     const { user_id, hash } = parts(i.customId, Id.DownReason);
     // The picture goes from everybody who took it from the gallery too, even when its owner has another one by now.
-    const worn = getBannersOf(hash), shown = getGalleryBanner(hash);
+    const worn = [...getWornOf("banner", hash).map(b => [b, "banner"] as const), ...getWornOf("profile", hash).map(b => [b, "profile"] as const)];
+    const shown = getGalleryBanner(hash);
     if (!worn.length && !shown) return void await i.reply(gone());
     await i.deferUpdate();
-    for (const one of worn) takeOff(one);
+    for (const [one, kind] of worn) takeOff(one, kind);
     if (shown) await leaveGallery(i.client, shown);
     const why = i.fields.getTextInputValue("why").replace(/\s+/g, " ");
-    const all = new Set([...worn.map(one => one.user_id), ...(shown ? [shown.user_id] : [])]);
+    const all = new Set([...worn.map(([one]) => one.user_id), ...(shown ? [shown.user_id] : [])]);
     const more = [...all].filter(id => id !== user_id).length;
     const others = more ? `, and of ${more} more who had it` : "";
     if (i.message) await closeCard(i.client, i.message.id, "Banner taken down", `Of <@${user_id}>${others}, by <@${i.user.id}>\n> ${why}`, COLOR_BAD);
@@ -372,9 +386,12 @@ async function report(i: ModalSubmitInteraction) {
 
 /** What a person can take off: the one on the profile, the ones that wait, the ones in the gallery. */
 function removable(userId: string): { label: string; value: string }[] {
-    const worn = getBanner(userId);
+    const worn = (["banner", "profile"] as const).flatMap(kind => {
+        const on = getWorn(kind, userId);
+        return on ? [{ label: `Take ${called(kind)} #${bannerNumber(on.hash)} off my profile`, value: `worn:${kind}` }] : [];
+    });
     return [
-        ...(worn ? [{ label: `Take #${bannerNumber(worn.hash)} off my profile`, value: "worn" }] : []),
+        ...worn,
         ...getBannerRequests(userId).map((r, at) => ({ label: `Take back the one that waits${at ? ` (${at + 1})` : ""}`, value: `wait:${r.hash}` })),
         ...getGalleryOf(userId).map(b => ({ label: `Delete #${bannerNumber(b.hash)} from the gallery`, value: `gallery:${b.hash}` })),
     ];
@@ -390,8 +407,9 @@ async function remove(i: ModalSubmitInteraction) {
     await i.deferReply({ flags: 64 });
     for (const one of chosen) {
         const [kind, hash = ""] = one.split(":");
-        const worn = getBanner(i.user.id), waiting = getBannerRequest(i.user.id, hash), shown = getGalleryBanner(hash);
-        if (kind === "worn" && worn) takeOff(worn);
+        const wornKind: Kind = hash === "profile" ? "profile" : "banner";
+        const worn = getWorn(wornKind, i.user.id), waiting = getBannerRequest(i.user.id, hash), shown = getGalleryBanner(hash);
+        if (kind === "worn" && worn) takeOff(worn, wornKind);
         else if (kind === "wait" && waiting) {
             removeBannerRequest(waiting.user_id, hash);
             await drop(i.client, waiting, "Taken back");
@@ -406,7 +424,8 @@ export async function handleBanners(i: Interaction): Promise<boolean> {
     if (!(i.isButton() || i.isModalSubmit()) || !i.customId.startsWith("banners:")) return false;
     const id = i.customId;
     if (i.isModalSubmit()) {
-        if (id === Id.Form) {
+        if (id === Id.Form || id === Id.FormProfile) {
+            const kind: Kind = id === Id.FormProfile ? "profile" : "banner";
             const files = [...(i.fields.getUploadedFiles("file")?.values() ?? [])];
             const number = i.fields.getTextInputValue("number").trim();
             if (!files.length === !number) {
@@ -422,7 +441,7 @@ export async function handleBanners(i: Interaction): Promise<boolean> {
             await request(i, files.map(file => () => {
                 if (file.size > MAX_BYTES) throw new Problem(`The file is ${(file.size / 1_000_000).toFixed(1)} MB, and ${MAX_BYTES / 1_000_000} MB is the most.`);
                 return download(file.url, MAX_BYTES);
-            }), "sent in by hand");
+            }), "sent in by hand", kind);
         } else if (id === Id.ReportForm) await report(i);
         else if (id === Id.RemoveForm) await remove(i);
         else if (!isTeam(i)) await i.reply(card("For the team", "Only the team can do this.", COLOR_BAD, [], true));
@@ -431,10 +450,11 @@ export async function handleBanners(i: Interaction): Promise<boolean> {
         return true;
     }
     const taken = /^banners:use:(\d{1,9})$/.exec(id);
-    if (taken || id === Id.Set || id === Id.Usrbg || id === Id.Report) {
+    if (taken || id === Id.Set || id === Id.SetProfile || id === Id.Usrbg || id === Id.Report) {
         if (getBan(i.user.id)) await i.reply(card("You can't do this", "A moderator has blocked you from writing to the team.", COLOR_BAD, [], true));
         else if (taken) await use(i, Number(taken[1]));
         else if (id === Id.Set) await i.showModal(pictureForm());
+        else if (id === Id.SetProfile) await i.showModal(pictureForm("profile"));
         else if (id === Id.Report) await i.showModal(reportForm());
         else await request(i, [() => fromUsrbg(i.user.id)], "taken from USRBG");
         return true;
@@ -509,13 +529,13 @@ async function showInGallery(client: Client, b: GalleryBanner): Promise<string> 
     return made.id;
 }
 
-const titleOf = (b: GalleryBanner) => clip(`#${bannerNumber(b.hash)} ${b.name}`, 90);
+const titleOf = (b: GalleryBanner) => clip(`#${bannerNumber(b.hash)} ${b.name}${b.kind === "profile" ? " (profile)" : ""}`, 90);
 
 function postOf(b: GalleryBanner) {
     const number = bannerNumber(b.hash);
     const c = container(COLOR).addMediaGalleryComponents(gallery(b));
-    c.addTextDisplayComponents(text(`**#${number}**, banner by <@${b.user_id}>`), text(`-# Press the button, and people with PhoeCord see it on your profile. Your own: <#${config.channels.banners}>`));
-    c.addActionRowComponents(row(new ButtonBuilder().setCustomId(Id.Use + number).setStyle(ButtonStyle.Primary).setLabel("Use this banner")));
+    c.addTextDisplayComponents(text(`**#${number}**, ${called(b.kind)} by <@${b.user_id}>`), text(`-# Press the button, and people with PhoeCord see it on your profile. Your own: <#${config.channels.banners}>`));
+    c.addActionRowComponents(row(new ButtonBuilder().setCustomId(Id.Use + number).setStyle(ButtonStyle.Primary).setLabel(b.kind === "profile" ? "Use this background" : "Use this banner")));
     return { ...v2(c), files: [attach(b)] };
 }
 
@@ -533,7 +553,7 @@ async function editPost(client: Client, b: GalleryBanner) {
 
 const POSTS = "banners_posts";
 /** Goes up when the posts look different: the ones there are edited once at the next start. */
-const POSTS_VERSION = "3";
+const POSTS_VERSION = "4";
 
 async function refreshPosts(client: Client) {
     if (getState(POSTS) === POSTS_VERSION) return;
@@ -583,34 +603,38 @@ async function publish() {
     if (!config.banners.githubToken) return console.error("banners: no GitHub token, the list is not published");
     running = true;
     try {
-        const banners = getBanners().filter(b => existsSync(fileOf(b)));
-        const list = bannerList(banners);
-        const hash = createHash("sha256").update(list).digest("hex");
+        const banners = getAllWorn("banner").filter(b => existsSync(fileOf(b)));
+        const profiles = getAllWorn("profile").filter(b => existsSync(fileOf(b)));
+        const list = bannerList(banners), profileList = bannerList(profiles);
+        const hash = createHash("sha256").update(list).update(profileList).digest("hex");
         if (getState(PUBLISHED) === hash) return;
         const pictures = [];
-        for (const b of banners) {
-            let sha = b.blob;
-            if (!sha) {
-                sha = (await github<{ sha: string }>("POST", "blobs", { content: readFileSync(fileOf(b)).toString("base64"), encoding: "base64" })).sha;
-                setBannerBlob(b.user_id, b.hash, sha);
+        for (const [kind, worn, infix] of [["banner", banners, ""], ["profile", profiles, "p-"]] as const) {
+            for (const b of worn) {
+                let sha = b.blob;
+                if (!sha) {
+                    sha = (await github<{ sha: string }>("POST", "blobs", { content: readFileSync(fileOf(b)).toString("base64"), encoding: "base64" })).sha;
+                    setWornBlob(kind, b.user_id, b.hash, sha);
+                }
+                pictures.push({ path: `${bannerKey(b.user_id)}-${infix}${b.hash}.${b.ext}`, mode: "100644", type: "blob", sha });
             }
-            pictures.push({ path: `${bannerKey(b.user_id)}-${b.hash}.${b.ext}`, mode: "100644", type: "blob", sha });
         }
         const tree = await github<{ sha: string }>("POST", "trees", {
             tree: [
                 { path: "banners.json", mode: "100644", type: "blob", content: list },
+                { path: "profiles.json", mode: "100644", type: "blob", content: profileList },
                 { path: "README.md", mode: "100644", type: "blob", content: README },
                 ...pictures,
             ],
         }).catch(err => {
             // GitHub has thrown away a picture that no commit held: all are sent again next time.
-            forgetBlobs();
+            forgetAllBlobs();
             throw err;
         });
         const commit = await github<{ sha: string }>("POST", "commits", { message: "The banners of PhoeCord users", tree: tree.sha, parents: [] });
         await github("PATCH", "refs/heads/main", { sha: commit.sha, force: true });
         setState(PUBLISHED, hash);
-        console.log(`banners: ${banners.length} published`);
+        console.log(`banners: ${banners.length} banners and ${profiles.length} profile backgrounds published`);
     } finally {
         running = false;
     }

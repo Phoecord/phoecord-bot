@@ -222,14 +222,33 @@ DELETE FROM banner_requests;
 COMMIT;
 `);
 
+// Since 2026-12-29 a picture is a banner or the background of the whole profile card.
+db.exec(`
+CREATE TABLE IF NOT EXISTS profile_backgrounds (
+    user_id    TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    hash       TEXT NOT NULL,
+    ext        TEXT NOT NULL,
+    blob       TEXT
+);
+`);
+for (const table of ["banner_gallery", "banner_waiting"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+    if (!columns.some(c => c.name === "kind")) db.exec(`ALTER TABLE ${table} ADD COLUMN kind TEXT NOT NULL DEFAULT 'banner'`);
+}
+
+/** What a picture is for: the banner, or the background of the whole profile card. */
+export type Kind = "banner" | "profile";
+const WORN: Record<Kind, string> = { banner: "banners", profile: "profile_backgrounds" };
+
 /** A picture and whose it is. */
-export interface Picture { user_id: string; name: string; hash: string; ext: Ext }
+export interface Picture { user_id: string; name: string; hash: string; ext: Ext; kind?: Kind }
 /** The banner on a person's profile. `blob` is the picture's name on GitHub once it is there. */
 export interface Banner extends Picture { blob: string | null }
 /** A banner the team said yes to, in the gallery; one person may have many. `thread_id` is its post. */
-export interface GalleryBanner extends Picture { thread_id: string | null }
+export interface GalleryBanner extends Picture { thread_id: string | null; kind: Kind }
 /** A banner that waits for its answer. `message_id` is the team's card. */
-export interface BannerRequest extends Picture { message_id: string }
+export interface BannerRequest extends Picture { message_id: string; kind: Kind }
 
 export const getBanners = () => db.prepare("SELECT * FROM banners").all() as unknown as Banner[];
 export const getBanner = (userId: string) => db.prepare("SELECT * FROM banners WHERE user_id = ?").get(userId) as unknown as Banner | undefined;
@@ -241,6 +260,17 @@ export const setBannerBlob = (userId: string, hash: string, blob: string) => voi
 export const forgetBlobs = () => void db.prepare("UPDATE banners SET blob = NULL").run();
 export const removeBanner = (userId: string) => void db.prepare("DELETE FROM banners WHERE user_id = ?").run(userId);
 
+/** The picture of `kind` on a person's profile. */
+export const getWorn = (kind: Kind, userId: string) => db.prepare(`SELECT * FROM ${WORN[kind]} WHERE user_id = ?`).get(userId) as unknown as Banner | undefined;
+export const getAllWorn = (kind: Kind) => db.prepare(`SELECT * FROM ${WORN[kind]}`).all() as unknown as Banner[];
+export const getWornOf = (kind: Kind, hash: string) => db.prepare(`SELECT * FROM ${WORN[kind]} WHERE hash = ?`).all(hash) as unknown as Banner[];
+export const setWorn = (kind: Kind, b: Banner) =>
+    void db.prepare(`INSERT OR REPLACE INTO ${WORN[kind]} (user_id, name, hash, ext, blob) VALUES (?, ?, ?, ?, ?)`).run(b.user_id, b.name, b.hash, b.ext, b.blob);
+export const setWornBlob = (kind: Kind, userId: string, hash: string, blob: string) =>
+    void db.prepare(`UPDATE ${WORN[kind]} SET blob = ? WHERE user_id = ? AND hash = ?`).run(blob, userId, hash);
+export const removeWorn = (kind: Kind, userId: string) => void db.prepare(`DELETE FROM ${WORN[kind]} WHERE user_id = ?`).run(userId);
+export const forgetAllBlobs = () => { for (const table of Object.values(WORN)) db.prepare(`UPDATE ${table} SET blob = NULL`).run(); };
+
 export const getGallery = () => db.prepare("SELECT * FROM banner_gallery").all() as unknown as GalleryBanner[];
 export const getGalleryBanner = (hash: string) => db.prepare("SELECT * FROM banner_gallery WHERE hash = ?").get(hash) as unknown as GalleryBanner | undefined;
 export const getGalleryByNumber = (number: number) =>
@@ -248,7 +278,7 @@ export const getGalleryByNumber = (number: number) =>
 export const getGalleryOf = (userId: string) =>
     db.prepare("SELECT g.* FROM banner_gallery g JOIN banner_numbers n ON n.hash = g.hash WHERE g.user_id = ? ORDER BY n.number").all(userId) as unknown as GalleryBanner[];
 export const addToGallery = (b: Picture) =>
-    void db.prepare("INSERT OR IGNORE INTO banner_gallery (hash, user_id, name, ext) VALUES (?, ?, ?, ?)").run(b.hash, b.user_id, b.name, b.ext);
+    void db.prepare("INSERT OR IGNORE INTO banner_gallery (hash, user_id, name, ext, kind) VALUES (?, ?, ?, ?, ?)").run(b.hash, b.user_id, b.name, b.ext, b.kind ?? "banner");
 export const setGalleryThread = (hash: string, threadId: string) => void db.prepare("UPDATE banner_gallery SET thread_id = ? WHERE hash = ?").run(threadId, hash);
 export const removeFromGallery = (hash: string) => void db.prepare("DELETE FROM banner_gallery WHERE hash = ?").run(hash);
 
@@ -256,5 +286,5 @@ export const getBannerRequests = (userId: string) => db.prepare("SELECT * FROM b
 export const getBannerRequest = (userId: string, hash: string) =>
     db.prepare("SELECT * FROM banner_waiting WHERE user_id = ? AND hash = ?").get(userId, hash) as unknown as BannerRequest | undefined;
 export const setBannerRequest = (r: BannerRequest) =>
-    void db.prepare("INSERT OR REPLACE INTO banner_waiting (user_id, name, hash, ext, message_id) VALUES (?, ?, ?, ?, ?)").run(r.user_id, r.name, r.hash, r.ext, r.message_id);
+    void db.prepare("INSERT OR REPLACE INTO banner_waiting (user_id, name, hash, ext, message_id, kind) VALUES (?, ?, ?, ?, ?, ?)").run(r.user_id, r.name, r.hash, r.ext, r.message_id, r.kind);
 export const removeBannerRequest = (userId: string, hash: string) => void db.prepare("DELETE FROM banner_waiting WHERE user_id = ? AND hash = ?").run(userId, hash);

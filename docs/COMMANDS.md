@@ -46,7 +46,8 @@ Opened, claimed and closed tickets are written to the log channel. There are no 
 The panel is in #banners. *Set my banner* asks for a PNG, JPG or GIF (up to 10 MB, at least 300 x 100), *Take it from USRBG*
 fetches the person's own banner from there. What a camera wrote into a PNG or a JPG is cut out. Each one waits in
 #banner-reviews, where anybody of the team presses *Yes* or *No*; a no needs a reason, and the person gets the answer as a
-direct message. A yes makes a post in #banner-gallery with a number, which stays the picture's, and puts the banner on the
+direct message. *Set my profile background* asks the same way for a picture behind the whole profile card (PhoeCord reads it from
+`profiles.json`, pictures `<key>-p-<hash>.<ext>`). A yes makes a post in #banner-gallery with a number, which stays the picture's, and puts the banner on the
 profile. A person can send in 5 at once and have 20 in the gallery; one is on the profile. *Use this banner* under a post, or
 its number in *Set my banner*, puts that one on the profile of whoever asks, without a second look. *Take it down* under the
 card removes a banner later, from the gallery and from everybody who has it. *Remove* lets a person pick what of theirs goes,
