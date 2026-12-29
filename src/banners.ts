@@ -57,7 +57,7 @@ export function bannersPanel() {
     c.addTextDisplayComponents(
         text("## How it works"),
         text([
-            `1. Press **Set my banner** and pick a PNG, JPG or GIF: up to ${MAX_BYTES / 1024 / 1024} MB, best 680 x 240.`,
+            `1. Press **Set my banner** and pick a PNG, JPG or GIF: up to ${MAX_BYTES / 1_000_000} MB, best 680 x 240.`,
             "2. Somebody of the team looks at it. The bot writes you the answer.",
             `3. After a yes it gets a post in <#${config.channels.bannerGallery}>, and PhoeCord shows it within an hour or two.`,
             "4. A new one replaces the old one. **Remove it** takes it off.",
@@ -85,7 +85,7 @@ export function bannersPanel() {
 }
 
 const pictureForm = () => new ModalBuilder().setCustomId(Id.Form).setTitle("Set my banner").addLabelComponents(
-    new LabelBuilder().setLabel("Your banner").setDescription(`PNG, JPG or GIF, up to ${MAX_BYTES / 1024 / 1024} MB. Best 680 x 240.`)
+    new LabelBuilder().setLabel("Your banner").setDescription(`PNG, JPG or GIF, up to ${MAX_BYTES / 1_000_000} MB. Best 680 x 240.`)
         .setFileUploadComponent(new FileUploadBuilder().setCustomId("file").setMinValues(1).setMaxValues(1).setRequired(true)),
 );
 
@@ -113,7 +113,7 @@ async function download(url: string, most: number): Promise<Buffer> {
     let size = 0;
     for await (const part of res.body as unknown as AsyncIterable<Uint8Array>) {
         size += part.length;
-        if (size > most) throw new Problem(`The file is bigger than ${MAX_BYTES / 1024 / 1024} MB, and that is the most.`);
+        if (size > most) throw new Problem(`The file is bigger than ${MAX_BYTES / 1_000_000} MB, and that is the most.`);
         parts.push(part);
     }
     return Buffer.concat(parts);
@@ -152,7 +152,7 @@ async function request(i: ButtonInteraction | ModalSubmitInteraction, picture: (
         const old = getBannerRequest(r.user_id);
         if (old?.hash === r.hash) throw new Problem("This one is waiting for its answer already.");
         writeFileSync(fileOf(r, true), p.data);
-        r.message_id = await askTeam(i.client, r, `${p.width} x ${p.height}, ${(p.data.length / 1024 / 1024).toFixed(2)} MB, ${from}`);
+        r.message_id = await askTeam(i.client, r, `${p.width} x ${p.height}, ${(p.data.length / 1_000_000).toFixed(2)} MB, ${from}`);
         setBannerRequest(r);
         if (old) await drop(i.client, old, "Replaced by a newer one");
         await i.editReply({ components: card("Thank you", "Somebody of the team will look at it. The bot writes you the answer, if your direct messages are open.", COLOR_OK).components, flags: 32768 });
@@ -303,7 +303,7 @@ export async function handleBanners(i: Interaction): Promise<boolean> {
         if (id === Id.Form) {
             const file = i.fields.getUploadedFiles("file", true).first()!;
             await request(i, () => {
-                if (file.size > MAX_BYTES) throw new Problem(`The file is ${(file.size / 1024 / 1024).toFixed(1)} MB, and ${MAX_BYTES / 1024 / 1024} MB is the most.`);
+                if (file.size > MAX_BYTES) throw new Problem(`The file is ${(file.size / 1_000_000).toFixed(1)} MB, and ${MAX_BYTES / 1_000_000} MB is the most.`);
                 return download(file.url, MAX_BYTES);
             }, "sent in by hand");
         } else if (id === Id.ReportForm) await report(i);

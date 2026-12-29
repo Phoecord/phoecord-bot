@@ -43,7 +43,7 @@ Opened, claimed and closed tickets are written to the log channel. There are no 
 
 ## Banners
 
-The panel is in #banners. *Set my banner* asks for a PNG, JPG or GIF (up to 5 MB, at least 300 x 100), *Take it from USRBG*
+The panel is in #banners. *Set my banner* asks for a PNG, JPG or GIF (up to 10 MB, at least 300 x 100), *Take it from USRBG*
 fetches the person's own banner from there. What a camera wrote into a PNG or a JPG is cut out. Each one waits in
 #banner-reviews, where anybody of the team presses *Yes* or *No*; a no needs a reason, and the person gets the answer as a
 direct message. A yes makes a post in #banner-gallery. *Take it down* under the card removes a banner later. *Remove it*

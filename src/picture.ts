@@ -8,7 +8,8 @@ export interface Picture { ext: Ext; width: number; height: number; data: Buffer
 /** Discord shows a banner at 300 x 120 and up to twice that. */
 export const MIN = { width: 300, height: 100 };
 export const MAX_SIDE = 4096;
-export const MAX_BYTES = 5 * 1024 * 1024;
+/** Discord takes 10 MiB from a bot, and the message itself needs a little of it. */
+export const MAX_BYTES = 10_000_000;
 
 const BROKEN = "This file is broken or cut off. Save the picture again and try once more.";
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -62,7 +63,7 @@ function jpg(b: Buffer): Picture {
 }
 
 export function readPicture(b: Buffer): Picture {
-    if (b.length > MAX_BYTES) throw new Problem(`The file is ${(b.length / 1024 / 1024).toFixed(1)} MB, and ${MAX_BYTES / 1024 / 1024} MB is the most.`);
+    if (b.length > MAX_BYTES) throw new Problem(`The file is ${(b.length / 1_000_000).toFixed(1)} MB, and ${MAX_BYTES / 1_000_000} MB is the most.`);
     let p: Picture;
     if (b.subarray(0, 8).equals(PNG)) p = png(b);
     else if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) p = jpg(b);
