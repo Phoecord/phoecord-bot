@@ -64,7 +64,7 @@ test("the panel fits what Discord takes", () => {
     const body = JSON.parse(JSON.stringify(bannersPanel().components));
     const texts = body[0].components.filter(c => c.type === 10).map(c => c.content).join("");
     assert.ok(texts.length < 4000);
-    assert.equal(body[0].components.at(-1).components.length, 5);
+    assert.equal(body[0].components.at(-1).components.length, 4);
 });
 
 const sent = [], edits = [], told = [], threads = [];

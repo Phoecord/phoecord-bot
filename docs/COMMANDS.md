@@ -47,7 +47,7 @@ The panel is in #banners. *Set my banner* asks for a PNG, JPG or GIF (up to 5 MB
 fetches the person's own banner from there. What a camera wrote into a PNG or a JPG is cut out. Each one waits in
 #banner-reviews, where anybody of the team presses *Yes* or *No*; a no needs a reason, and the person gets the answer as a
 direct message. A yes makes a post in #banner-gallery. *Take it down* under the card removes a banner later. *Remove it*
-takes one's own off, and *Report a banner* puts somebody else's in front of the team.
+takes one's own off, and *Report a banner*, under the gallery's first post, puts somebody else's in front of the team.
 
 ## Badges
 
