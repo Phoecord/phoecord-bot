@@ -350,25 +350,48 @@ const tagOf = (b: { ext: Ext }) => (b.ext === "gif" ? config.banners.tags.gif : 
 
 const GUIDE = "banners_guide";
 
-/** The pinned first post of the gallery, made once. Its button works like the one in #banners. */
+/** The pinned first post of the gallery. As with the panels ([panels.ts]), a changed one is posted anew. */
 async function guide(client: Client) {
-    if (getState(GUIDE)) return;
-    const forum = await client.channels.fetch(config.channels.bannerGallery);
-    if (forum?.type !== ChannelType.GuildForum) throw new Error("the gallery is not a forum");
     const c = container(COLOR).addTextDisplayComponents(
-        text("# Want your banner here?"),
-        text(`This is the gallery of banners PhoeCord users put on their profiles. No Nitro needed.\n\n1. Press **Set my banner** below, or go to <#${config.channels.banners}>.\n2. Pick a PNG, JPG or GIF, or take the banner you have in USRBG.\n3. After a yes from the team it gets a post here, and PhoeCord users see it on your profile.`),
-        text("React to the ones you like. Something wrong with a banner? **Report a banner** tells the team."),
-        text("-# Галерея баннеров пользователей PhoeCord. Нажми **Set my banner**, выбери картинку или забери свой баннер из USRBG. После «да» от команды он появится здесь и у тебя в профиле."),
+        text("# Banners of PhoeCord users"),
+        text("Every banner here is on somebody's Discord profile, without Nitro. Everybody with PhoeCord sees it there."),
+        text("-# Каждый баннер отсюда стоит у кого-то в профиле, без Nitro. Его видят все, у кого есть PhoeCord."),
+    );
+    separator(c);
+    c.addTextDisplayComponents(
+        text(`## Your banner\nPress **Set my banner** here or in <#${config.channels.banners}>. After a yes from the team the post here comes by itself.`),
+        text(`-# Нажми **Set my banner** тут или в <#${config.channels.banners}>. Команда скажет «да», и пост появится сам.`),
+    );
+    separator(c);
+    c.addTextDisplayComponents(
+        text("## Coming from Vencord?\nHave one in USRBG already? **Take it from USRBG** brings it here. To see everybody's USRBG banners too, turn on the plugin **USRBG** in PhoeCord."),
+        text("-# Баннер уже есть в USRBG? **Take it from USRBG** заберёт его. А чтобы видеть чужие баннеры из USRBG, включи плагин **USRBG**."),
+    );
+    separator(c);
+    c.addTextDisplayComponents(
+        text("## Please\n- React to the ones you like, and be kind in the comments.\n- No nudity, gore, hate, other people's private photos or ads.\n- Something wrong with a banner? **Report a banner** tells the team."),
+        text("-# Ставь реакции и не груби. Нельзя: голое тело, жесть, вражда, чужие личные фото, реклама. Если что-то не так, нажми **Report a banner**."),
     );
     c.addActionRowComponents(row(
         new ButtonBuilder().setCustomId(Id.Set).setStyle(ButtonStyle.Primary).setLabel("Set my banner").setEmoji("🖼️"),
         new ButtonBuilder().setCustomId(Id.Usrbg).setStyle(ButtonStyle.Secondary).setLabel("Take it from USRBG"),
         new ButtonBuilder().setCustomId(Id.Report).setStyle(ButtonStyle.Secondary).setLabel("Report a banner"),
+        linkButton("Get PhoeCord", `${config.site}/download`),
     ));
-    const thread = await forum.threads.create({ name: "Start here: how to get your banner", message: v2(c) });
-    setState(GUIDE, thread.id);
+    const body = v2(c);
+    const hash = createHash("sha256").update(JSON.stringify(body.components)).digest("hex");
+    const [oldId, oldHash] = (getState(GUIDE) ?? "").split(":");
+    if (oldHash === hash) return;
+    const forum = await client.channels.fetch(config.channels.bannerGallery);
+    if (forum?.type !== ChannelType.GuildForum) throw new Error("the gallery is not a forum");
+    // A forum holds one pinned post: the old one goes first.
+    if (oldId) await client.channels.fetch(oldId).then(async t => void await t?.delete()).catch(err => {
+        if (!(err instanceof DiscordAPIError && err.code === RESTJSONErrorCodes.UnknownChannel)) throw err;
+    });
+    const thread = await forum.threads.create({ name: "Read first: banners here", message: body });
+    setState(GUIDE, `${thread.id}:${hash}`);
     await thread.pin();
+    await thread.setLocked(true);
 }
 
 /** The banner's post in the forum: a new one, or the person's old one with the new picture; the thread's id. */
