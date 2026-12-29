@@ -51,7 +51,7 @@ test("a picture is known by its bytes and loses what a camera wrote", () => {
     const gif = Buffer.concat([Buffer.from("GIF89a"), Buffer.from([0xa8, 2, 240, 0, 0, 0, 0, 0x3b])]);
     assert.deepEqual([readPicture(gif).ext, readPicture(gif).width], ["gif", 680]);
     for (const [bad, why] of [[Buffer.from("<svg onload=1>"), /Only PNG/], [png(20, 20), /too small/], [png(680, 240).subarray(0, 60), /broken/],
-        [jpg.subarray(0, 30), /broken/], [Buffer.alloc(6 * 1024 * 1024), /6\.0 MB/], [Buffer.alloc(0), /Only PNG/]]) assert.throws(() => readPicture(bad), why);
+        [jpg.subarray(0, 30), /broken/], [Buffer.alloc(10_400_000), /10\.4 MB/], [Buffer.alloc(0), /Only PNG/]]) assert.throws(() => readPicture(bad), why);
 });
 
 test("the list's keys never change", () => {
