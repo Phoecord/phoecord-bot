@@ -18,7 +18,7 @@ import { COLOR, COLOR_BAD, COLOR_OK, COLOR_WARN, config, guildUrl } from "./conf
 import {
     addToGallery, bannerNumber, forgetAllBlobs, getAllWorn, getBan, getBanner, getBannerRequest, getBannerRequests, getGallery, getGalleryBanner,
     getGalleryByNumber, getGalleryOf, getState, getWorn, getWornOf, removeBannerRequest, removeFromGallery, removeWorn, setBannerRequest,
-    setGalleryThread, setState, setWorn, setWornBlob, type BannerRequest, type GalleryBanner, type Kind, type Picture,
+    setGalleryBlob, setGalleryThread, setState, setWorn, setWornBlob, type BannerRequest, type GalleryBanner, type Kind, type Picture,
 } from "./db.js";
 import { Problem } from "./package.js";
 import { MAX_BYTES, readPicture, type Ext } from "./picture.js";
@@ -333,6 +333,7 @@ async function refuse(i: ModalSubmitInteraction) {
 async function leaveGallery(client: Client, b: GalleryBanner) {
     removeFromGallery(b.hash);
     cleanFile(b);
+    publishSoon();
     if (b.thread_id) await client.channels.fetch(b.thread_id).then(async t => void await t?.delete()).catch(err => {
         if (!(err instanceof DiscordAPIError && err.code === RESTJSONErrorCodes.UnknownChannel)) console.error("banners: the post not deleted:", err);
     });
@@ -570,6 +571,19 @@ async function refreshPosts(client: Client) {
 
 export const bannerKey = (userId: string) => createHash("sha256").update(`phoecord-banner:${userId}`).digest("hex").slice(0, 32);
 
+/** What phoecord.dev/banners shows: each picture of the gallery with its number and post, no author. */
+export function galleryList(pictures: { hash: string; ext: Ext; kind?: Kind; thread_id: string | null }[]): string {
+    const items = pictures
+        .map(b => ({
+            number: bannerNumber(b.hash),
+            kind: b.kind ?? "banner",
+            file: `gallery/${b.hash}.${b.ext}`,
+            ...(b.thread_id ? { post: guildUrl(b.thread_id) } : {}),
+        }))
+        .sort((a, b) => b.number - a.number);
+    return JSON.stringify({ version: 1, items });
+}
+
 export function bannerList(banners: { user_id: string; hash: string; ext: Ext }[]): string {
     const users = banners.map(b => [bannerKey(b.user_id), `${b.hash}.${b.ext}`] as const).sort(([a], [b]) => (a < b ? -1 : 1));
     return JSON.stringify({ version: 1, users: Object.fromEntries(users) });
@@ -605,8 +619,9 @@ async function publish() {
     try {
         const banners = getAllWorn("banner").filter(b => existsSync(fileOf(b)));
         const profiles = getAllWorn("profile").filter(b => existsSync(fileOf(b)));
-        const list = bannerList(banners), profileList = bannerList(profiles);
-        const hash = createHash("sha256").update(list).update(profileList).digest("hex");
+        const shown = getGallery().filter(b => existsSync(fileOf(b)));
+        const list = bannerList(banners), profileList = bannerList(profiles), galleryJson = galleryList(shown);
+        const hash = createHash("sha256").update(list).update(profileList).update(galleryJson).digest("hex");
         if (getState(PUBLISHED) === hash) return;
         const pictures = [];
         for (const [kind, worn, infix] of [["banner", banners, ""], ["profile", profiles, "p-"]] as const) {
@@ -619,10 +634,17 @@ async function publish() {
                 pictures.push({ path: `${bannerKey(b.user_id)}-${infix}${b.hash}.${b.ext}`, mode: "100644", type: "blob", sha });
             }
         }
+        for (const b of shown) {
+            let sha = b.blob ?? getWornOf(b.kind ?? "banner", b.hash).find(w => w.blob)?.blob ?? null;
+            if (!sha) sha = (await github<{ sha: string }>("POST", "blobs", { content: readFileSync(fileOf(b)).toString("base64"), encoding: "base64" })).sha;
+            if (sha !== b.blob) setGalleryBlob(b.hash, sha);
+            pictures.push({ path: `gallery/${b.hash}.${b.ext}`, mode: "100644", type: "blob", sha });
+        }
         const tree = await github<{ sha: string }>("POST", "trees", {
             tree: [
                 { path: "banners.json", mode: "100644", type: "blob", content: list },
                 { path: "profiles.json", mode: "100644", type: "blob", content: profileList },
+                { path: "gallery.json", mode: "100644", type: "blob", content: galleryJson },
                 { path: "README.md", mode: "100644", type: "blob", content: README },
                 ...pictures,
             ],
@@ -634,7 +656,7 @@ async function publish() {
         const commit = await github<{ sha: string }>("POST", "commits", { message: "The banners of PhoeCord users", tree: tree.sha, parents: [] });
         await github("PATCH", "refs/heads/main", { sha: commit.sha, force: true });
         setState(PUBLISHED, hash);
-        console.log(`banners: ${banners.length} banners and ${profiles.length} profile backgrounds published`);
+        console.log(`banners: ${banners.length} banners, ${profiles.length} profile backgrounds and ${shown.length} gallery pictures published`);
     } finally {
         running = false;
     }

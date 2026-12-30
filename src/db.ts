@@ -246,7 +246,7 @@ export interface Picture { user_id: string; name: string; hash: string; ext: Ext
 /** The banner on a person's profile. `blob` is the picture's name on GitHub once it is there. */
 export interface Banner extends Picture { blob: string | null }
 /** A banner the team said yes to, in the gallery; one person may have many. `thread_id` is its post. */
-export interface GalleryBanner extends Picture { thread_id: string | null; kind: Kind }
+export interface GalleryBanner extends Picture { thread_id: string | null; kind: Kind; blob?: string | null }
 /** A banner that waits for its answer. `message_id` is the team's card. */
 export interface BannerRequest extends Picture { message_id: string; kind: Kind }
 
@@ -269,7 +269,14 @@ export const setWorn = (kind: Kind, b: Banner) =>
 export const setWornBlob = (kind: Kind, userId: string, hash: string, blob: string) =>
     void db.prepare(`UPDATE ${WORN[kind]} SET blob = ? WHERE user_id = ? AND hash = ?`).run(blob, userId, hash);
 export const removeWorn = (kind: Kind, userId: string) => void db.prepare(`DELETE FROM ${WORN[kind]} WHERE user_id = ?`).run(userId);
-export const forgetAllBlobs = () => { for (const table of Object.values(WORN)) db.prepare(`UPDATE ${table} SET blob = NULL`).run(); };
+export const forgetAllBlobs = () => {
+    for (const table of [...Object.values(WORN), "banner_gallery"]) db.prepare(`UPDATE ${table} SET blob = NULL`).run();
+};
+// Since 2026-12-30 the gallery is published too, for phoecord.dev/banners: its pictures keep their GitHub blob.
+if (!(db.prepare("PRAGMA table_info(banner_gallery)").all() as unknown as { name: string }[]).some(c => c.name === "blob")) {
+    db.exec("ALTER TABLE banner_gallery ADD COLUMN blob TEXT");
+}
+export const setGalleryBlob = (hash: string, blob: string) => void db.prepare("UPDATE banner_gallery SET blob = ? WHERE hash = ?").run(blob, hash);
 
 export const getGallery = () => db.prepare("SELECT * FROM banner_gallery").all() as unknown as GalleryBanner[];
 export const getGalleryBanner = (hash: string) => db.prepare("SELECT * FROM banner_gallery WHERE hash = ?").get(hash) as unknown as GalleryBanner | undefined;

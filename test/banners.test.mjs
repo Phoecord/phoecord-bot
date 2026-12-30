@@ -13,7 +13,8 @@ process.chdir(mkdtempSync(join(tmpdir(), "phoecord-bot-")));
 const db = await import("../dist/db.js");
 const { config } = await import("../dist/config.js");
 const { readPicture } = await import("../dist/picture.js");
-const { bannerKey, bannerList, bannersPanel, handleBanners } = await import("../dist/banners.js");
+const banners = await import("../dist/banners.js");
+const { bannerKey, bannerList, bannersPanel, handleBanners } = banners;
 
 const chunk = (kind, data) => {
     const head = Buffer.concat([Buffer.from(kind, "latin1"), data]);
@@ -258,7 +259,7 @@ test("the banners of before keep their posts", () => {
         const db = await import(${JSON.stringify(new URL("../dist/db.js", import.meta.url).href)});
         console.log(JSON.stringify([db.getGallery(), db.getBannersOf("h1").map(b => b.blob), db.getBannerRequests("3")]));`;
     const [gallery, blobs, waiting] = JSON.parse(execFileSync(process.execPath, ["--no-warnings", "--input-type=module", "-e", old], { cwd: at, encoding: "utf8" }));
-    assert.deepEqual(gallery, [{ hash: "h1", user_id: "1", name: "a", ext: "gif", thread_id: "post", kind: "banner" }]);
+    assert.deepEqual(gallery, [{ hash: "h1", user_id: "1", name: "a", ext: "gif", thread_id: "post", kind: "banner", blob: null }]);
     assert.deepEqual(blobs, ["sha", "sha"]);
     assert.deepEqual(waiting, [{ user_id: "3", name: "c", hash: "h3", ext: "png", message_id: "m3", kind: "banner" }]);
 });
@@ -285,4 +286,20 @@ test("a background for the whole profile goes the same way into a list of its ow
     await act("40", "banners:removeform", { what: ["worn:profile"] });
     assert.equal(db.getWorn("profile", "40"), undefined);
     assert.ok(db.getGalleryBanner(r.hash), "it stays in the gallery");
+});
+
+test("the gallery goes out for the site: number, kind, file and post, and no author", () => {
+    const list = JSON.parse(banners.galleryList([
+        { hash: "aaaa0001", ext: "png", kind: "banner", thread_id: "t1", user_id: "5", name: "someone" },
+        { hash: "aaaa0002", ext: "gif", kind: "profile", thread_id: null, user_id: "6", name: "other" },
+    ]));
+    assert.equal(list.version, 1);
+    assert.equal(list.items.length, 2);
+    for (const item of list.items) {
+        assert.deepEqual(Object.keys(item).filter(k => !["number", "kind", "file", "post"].includes(k)), []);
+        assert.match(item.file, /^gallery\/aaaa000[12]\.(png|gif)$/);
+    }
+    assert.ok(!JSON.stringify(list).includes("someone") && !JSON.stringify(list).includes('"5"'));
+    assert.ok(list.items[0].number > list.items[1].number, "newest first");
+    assert.match(list.items.find(i => i.kind === "banner").post, /\/t1$/);
 });
