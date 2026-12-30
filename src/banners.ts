@@ -308,14 +308,19 @@ async function accept(i: ButtonInteraction) {
     // Taken out at once: of two people who press together one gives the answer.
     removeBannerRequest(r.user_id, r.hash);
     await i.deferUpdate();
+    await putUp(i.client, r, i.user.id);
+}
+
+/** Puts a waiting picture up: in the gallery, on its sender's profile, with the card closed and the sender told. */
+async function putUp(client: Client, r: BannerRequest, by: string) {
     renameSync(fileOf(r, true), fileOf(r));
     // Nothing is added when two people sent in the same picture and the other one is there.
     addToGallery(r);
     const shown = getGalleryBanner(r.hash)!;
     wear({ id: r.user_id, username: r.name }, r);
-    const thread = shown.thread_id ?? await showInGallery(i.client, shown).catch(err => void console.error("banners: no post in the gallery:", err));
-    await closeCard(i.client, r.message_id, `${Called(r.kind)} is up`, `From <@${r.user_id}>, yes by <@${i.user.id}>${thread ? `\n#${bannerNumber(r.hash)}, ${guildUrl(thread)}` : ""}`, COLOR_OK, r);
-    await tell(i.client, r.user_id, card(`Your ${called(r.kind)} #${bannerNumber(r.hash)} is up`, "PhoeCord users see it on your profile within a few minutes. Your other ones stay in the gallery: **Use this** under one puts it back.", COLOR_OK, thread ? [linkButton("Your post", guildUrl(thread))] : []));
+    const thread = shown.thread_id ?? await showInGallery(client, shown).catch(err => void console.error("banners: no post in the gallery:", err));
+    await closeCard(client, r.message_id, `${Called(r.kind)} is up`, `From <@${r.user_id}>, yes by <@${by}>${thread ? `\n#${bannerNumber(r.hash)}, ${guildUrl(thread)}` : ""}`, COLOR_OK, r);
+    await tell(client, r.user_id, card(`Your ${called(r.kind)} #${bannerNumber(r.hash)} is up`, "PhoeCord users see it on your profile within a few minutes. Your other ones stay in the gallery: **Use this** under one puts it back.", COLOR_OK, thread ? [linkButton("Your post", guildUrl(thread))] : []));
 }
 
 async function refuse(i: ModalSubmitInteraction) {
@@ -675,7 +680,26 @@ function publishSoon() {
     }, 10 * 1000).unref();
 }
 
+/**
+ * Yes from the team without a button: each line `user_id:hash` put in `data/approve.queue` on the server
+ * is accepted as if the bot itself pressed **Yes**. There is no way to say no from here.
+ */
+const QUEUE = "data/approve.queue";
+async function approveQueued(client: Client) {
+    if (!existsSync(QUEUE)) return;
+    const lines = readFileSync(QUEUE, "utf8").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    rmSync(QUEUE, { force: true });
+    for (const line of lines) {
+        const [user_id = "", hash = ""] = line.split(":");
+        const r = getBannerRequest(user_id, hash);
+        if (!r) { console.log(`banners: queued yes for ${line}: nothing waits`); continue; }
+        removeBannerRequest(r.user_id, r.hash);
+        await putUp(client, r, client.user!.id).then(() => console.log(`banners: queued yes for ${line}: up`), err => console.error(`banners: queued yes for ${line} failed:`, err));
+    }
+}
+
 export function startBanners(client: Client) {
+    setInterval(() => void approveQueued(client).catch(err => console.error("banners: the queue not read:", err)), 10_000);
     guide(client).catch(err => console.error("banners: no first post in the gallery:", err));
     refreshPosts(client).catch(err => console.error("banners: the posts not changed:", err));
     publishSoon();
