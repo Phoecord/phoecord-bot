@@ -14,7 +14,7 @@ const db = await import("../dist/db.js");
 const { config } = await import("../dist/config.js");
 const { readPicture } = await import("../dist/picture.js");
 const banners = await import("../dist/banners.js");
-const { bannerKey, bannerList, bannersPanel, handleBanners } = banners;
+const { bannerKey, bannerList, bannersPanel, handleBanners, handleBannerDm, readClientMarker } = banners;
 
 const chunk = (kind, data) => {
     const head = Buffer.concat([Buffer.from(kind, "latin1"), data]);
@@ -302,4 +302,43 @@ test("the gallery goes out for the site: number, kind, file and post, and no aut
     assert.ok(!JSON.stringify(list).includes("someone") && !JSON.stringify(list).includes('"5"'));
     assert.ok(list.items[0].number > list.items[1].number, "newest first");
     assert.match(list.items.find(i => i.kind === "banner").post, /\/t1$/);
+});
+
+test("a picture sent from PhoeCord in a direct message is the same request, from the author Discord names", async t => {
+    const real = globalThis.fetch;
+    t.after(() => { globalThis.fetch = real; });
+    globalThis.fetch = async () => new Response(png(660, 240));
+    const said = [];
+    const dm = (user, content, { files = [], type = ChannelType.DM, bot = false } = {}) => ({
+        content, client, author: { id: user, username: `user_${user}`, bot }, channel: { type },
+        attachments: { size: files.length, first: () => files[0] }, reply: async b => void said.push(JSON.stringify(b)),
+    });
+    const file = { url: "https://cdn.example/x.png", size: 100 };
+    assert.deepEqual(readClientMarker("[PhoeCord] set background"), { verb: "set", kind: "profile" });
+    for (const content of ["hello", "[PhoeCord] set banner 5", "x [PhoeCord] set banner"]) assert.equal(await handleBannerDm(dm("50", content, { files: [file] })), false);
+    assert.equal(await handleBannerDm(dm("50", "[PhoeCord] set banner", { files: [file], type: ChannelType.GuildText })), false);
+    assert.equal(await handleBannerDm(dm("50", "[PhoeCord] set banner", { files: [file], bot: true })), false);
+    assert.deepEqual(db.getBannerRequests("50"), []);
+
+    await handleBannerDm(dm("50", "[PhoeCord] set banner"));
+    assert.match(said.at(-1), /One picture/);
+    await handleBannerDm(dm("50", "[PhoeCord] set banner", { files: [file] }));
+    assert.match(said.at(-1), /Thank you/);
+    assert.match(sent.at(-1), /sent from PhoeCord/);
+    const [r] = db.getBannerRequests("50");
+    assert.equal(r.kind, "banner");
+    assert.equal(db.getBanner("50"), undefined, "nothing goes up without a yes");
+    await handleBannerDm(dm("50", "[PhoeCord] set banner", { files: [file] }));
+    assert.match(said.at(-1), /One moment/);
+
+    // Removing takes back the one that waits, of that kind alone, and then the one that is up.
+    await handleBannerDm(dm("50", "[PhoeCord] remove background"));
+    assert.match(said.at(-1), /Nothing to remove/);
+    assert.equal(db.getBannerRequests("50").length, 1);
+    await handleBannerDm(dm("50", "[PhoeCord] remove banner"));
+    assert.match(said.at(-1), /taken back/);
+    assert.deepEqual(db.getBannerRequests("50"), []);
+    db.setWorn("banner", { user_id: "50", name: "x", hash: r.hash, ext: "png", blob: null });
+    await handleBannerDm(dm("50", "[PhoeCord] remove banner"));
+    assert.equal(db.getBanner("50"), undefined);
 });
