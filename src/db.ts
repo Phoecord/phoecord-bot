@@ -215,9 +215,9 @@ CREATE TABLE IF NOT EXISTS banner_waiting (
     PRIMARY KEY (user_id, hash)
 );
 BEGIN;
-INSERT OR IGNORE INTO banner_gallery SELECT hash, user_id, name, ext, thread_id FROM banners WHERE thread_id IS NOT NULL;
+INSERT OR IGNORE INTO banner_gallery (hash, user_id, name, ext, thread_id) SELECT hash, user_id, name, ext, thread_id FROM banners WHERE thread_id IS NOT NULL;
 UPDATE banners SET thread_id = NULL;
-INSERT OR IGNORE INTO banner_waiting SELECT user_id, name, hash, ext, message_id FROM banner_requests;
+INSERT OR IGNORE INTO banner_waiting (user_id, name, hash, ext, message_id) SELECT user_id, name, hash, ext, message_id FROM banner_requests;
 DELETE FROM banner_requests;
 COMMIT;
 `);
