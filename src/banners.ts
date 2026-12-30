@@ -83,7 +83,7 @@ export function bannersPanel() {
         text([
             `1. Press **Set my banner** and pick PNG, JPG or GIF files, up to ${AT_ONCE} at once: ${MAX_BYTES / 1_000_000} MB each, best 680 x 240.`,
             "2. Somebody of the team looks at it. The bot writes you the answer.",
-            `3. After a yes it gets a post in <#${config.channels.bannerGallery}>, and PhoeCord shows it within an hour or two.`,
+            `3. After a yes it gets a post in <#${config.channels.bannerGallery}>, and PhoeCord shows it within a few minutes.`,
             `4. You can have up to ${MOST} in the gallery. The newest one is on your profile, and **Use this banner** under another one switches. **Remove** takes them off.`,
         ].join("\n")),
         text("## A background for the whole profile"),
@@ -233,7 +233,7 @@ async function use(i: ButtonInteraction | ModalSubmitInteraction, number: number
     if (!from) return void await i.reply(card("No such banner", `There is no banner #${number} in <#${config.channels.bannerGallery}> now.`, COLOR_WARN, [], true));
     if (getWorn(from.kind, i.user.id)?.hash === from.hash) return void await i.reply(card("You have it already", `${Called(from.kind)} #${number} is on your profile.`, COLOR_WARN, [], true));
     wear(i.user, from);
-    await i.reply(card(`${Called(from.kind)} #${number} is yours`, "PhoeCord users see it on your profile within an hour or two.", COLOR_OK, [], true));
+    await i.reply(card(`${Called(from.kind)} #${number} is yours`, "PhoeCord users see it on your profile within a few minutes.", COLOR_OK, [], true));
 }
 
 const nameOf = (b: { hash: string; ext: string }) => `banner-${b.hash}.${b.ext}`;
@@ -315,7 +315,7 @@ async function accept(i: ButtonInteraction) {
     wear({ id: r.user_id, username: r.name }, r);
     const thread = shown.thread_id ?? await showInGallery(i.client, shown).catch(err => void console.error("banners: no post in the gallery:", err));
     await closeCard(i.client, r.message_id, `${Called(r.kind)} is up`, `From <@${r.user_id}>, yes by <@${i.user.id}>${thread ? `\n#${bannerNumber(r.hash)}, ${guildUrl(thread)}` : ""}`, COLOR_OK, r);
-    await tell(i.client, r.user_id, card(`Your ${called(r.kind)} #${bannerNumber(r.hash)} is up`, "PhoeCord users see it on your profile within an hour or two. Your other ones stay in the gallery: **Use this** under one puts it back.", COLOR_OK, thread ? [linkButton("Your post", guildUrl(thread))] : []));
+    await tell(i.client, r.user_id, card(`Your ${called(r.kind)} #${bannerNumber(r.hash)} is up`, "PhoeCord users see it on your profile within a few minutes. Your other ones stay in the gallery: **Use this** under one puts it back.", COLOR_OK, thread ? [linkButton("Your post", guildUrl(thread))] : []));
 }
 
 async function refuse(i: ModalSubmitInteraction) {
@@ -417,7 +417,7 @@ async function remove(i: ModalSubmitInteraction) {
         } else if (kind === "gallery" && shown?.user_id === i.user.id) await leaveGallery(i.client, shown);
     }
     const worn = getBanner(i.user.id);
-    const now = worn ? `Banner #${bannerNumber(worn.hash)} is still on your profile.` : "Your profile has no PhoeCord banner now. The change is seen within an hour or two.";
+    const now = worn ? `Banner #${bannerNumber(worn.hash)} is still on your profile.` : "Your profile has no PhoeCord banner now. The change is seen within a few minutes.";
     await i.editReply({ components: card("Removed", now, COLOR_OK).components, flags: 32768 });
 }
 
@@ -664,7 +664,7 @@ async function publish() {
 
 let soon: NodeJS.Timeout | undefined;
 
-/** Publishes in a minute: many answers make one update. */
+/** Publishes in 10 seconds: answers close together make one update. */
 function publishSoon() {
     soon ??= setTimeout(() => {
         soon = undefined;
@@ -672,7 +672,7 @@ function publishSoon() {
             console.error("banners: not published:", err);
             setTimeout(publishSoon, 5 * 60 * 1000).unref();
         });
-    }, 60 * 1000).unref();
+    }, 10 * 1000).unref();
 }
 
 export function startBanners(client: Client) {
