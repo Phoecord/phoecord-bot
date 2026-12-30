@@ -12,7 +12,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import {
     AttachmentBuilder, ButtonBuilder, ButtonStyle, ChannelType, DiscordAPIError, FileUploadBuilder, LabelBuilder,
     MediaGalleryBuilder, ModalBuilder, StringSelectMenuBuilder, RESTJSONErrorCodes, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder,
-    escapeMarkdown, type ButtonInteraction, type Client, type Interaction, type ModalSubmitInteraction,
+    escapeMarkdown, type ButtonInteraction, type Client, type Interaction, type Message, type ModalSubmitInteraction,
 } from "discord.js";
 import { COLOR, COLOR_BAD, COLOR_OK, COLOR_WARN, config, guildUrl } from "./config.js";
 import {
@@ -174,29 +174,35 @@ async function fromUsrbg(userId: string): Promise<Buffer> {
 }
 
 /** One picture on its way to the team; what is wrong with it is a [Problem]. */
-async function ask(i: ButtonInteraction | ModalSubmitInteraction, picture: () => Promise<Buffer>, from: string, kind: Kind) {
+async function ask(client: Client, user: Who, picture: () => Promise<Buffer>, from: string, kind: Kind) {
     const p = readPicture(await picture());
-    const r: BannerRequest = { user_id: i.user.id, name: i.user.username, hash: createHash("sha256").update(p.data).digest("hex").slice(0, 8), ext: p.ext, message_id: "", kind };
+    const r: BannerRequest = { user_id: user.id, name: user.username, hash: createHash("sha256").update(p.data).digest("hex").slice(0, 8), ext: p.ext, message_id: "", kind };
     if (getGalleryBanner(r.hash)) throw new Problem(`This one is in the gallery already: write its number, #${bannerNumber(r.hash)}, in **Set my banner**.`);
     const waiting = getBannerRequests(r.user_id);
     if (waiting.some(w => w.hash === r.hash)) throw new Problem("This one is waiting for its answer already.");
     if (waiting.length + getGalleryOf(r.user_id).length >= MOST) throw new Problem(`You have ${MOST} banners, and that is the most. Press **Remove** to make room.`);
     writeFileSync(fileOf(r, true), p.data);
-    r.message_id = await askTeam(i.client, r, `${p.width} x ${p.height}, ${(p.data.length / 1_000_000).toFixed(2)} MB, ${from}`);
+    r.message_id = await askTeam(client, r, `${p.width} x ${p.height}, ${(p.data.length / 1_000_000).toFixed(2)} MB, ${from}`);
     setBannerRequest(r);
 }
 
-/** Puts the pictures in front of the team, one by one. The interaction is answered here. */
-async function request(i: ButtonInteraction | ModalSubmitInteraction, pictures: (() => Promise<Buffer>)[], from: string, kind: Kind = "banner") {
-    const wait = (lastTry.get(i.user.id) ?? 0) + COOLDOWN_MS - Date.now();
-    if (wait > 0) return void await i.reply(card("One moment", `Try again in ${Math.ceil(wait / 1000)} seconds.`, COLOR_WARN, [], true));
-    lastTry.set(i.user.id, Date.now());
-    await i.deferReply({ flags: 64 });
+type Who = { id: string; username: string };
+
+/** The seconds a person has to wait before the next pictures, or 0 and the wait starts now. */
+function cooldown(userId: string): number {
+    const wait = (lastTry.get(userId) ?? 0) + COOLDOWN_MS - Date.now();
+    if (wait > 0) return Math.ceil(wait / 1000);
+    lastTry.set(userId, Date.now());
+    return 0;
+}
+
+/** Puts the pictures in front of the team, one by one; the card that says what became of them. */
+async function submit(client: Client, user: Who, pictures: (() => Promise<Buffer>)[], from: string, kind: Kind) {
     const wrong: string[] = [];
     let onlyWrongFiles = true;
     for (const [at, picture] of pictures.entries()) {
         try {
-            await ask(i, picture, from, kind);
+            await ask(client, user, picture, from, kind);
         } catch (err) {
             if (!(err instanceof Problem)) {
                 onlyWrongFiles = false;
@@ -208,12 +214,71 @@ async function request(i: ButtonInteraction | ModalSubmitInteraction, pictures: 
     }
     const sent = pictures.length - wrong.length;
     // A wrong file is no reason to wait.
-    if (!sent && onlyWrongFiles) lastTry.delete(i.user.id);
+    if (!sent && onlyWrongFiles) lastTry.delete(user.id);
     const thanks = `Somebody of the team will look at ${sent > 1 ? `your ${sent} pictures` : "it"}. The bot writes you the answer, if your direct messages are open.`;
-    await i.editReply({
-        components: (sent ? card("Thank you", [thanks, ...wrong].join("\n"), wrong.length ? COLOR_WARN : COLOR_OK) : card("Not yet", wrong.join("\n"), COLOR_WARN)).components,
-        flags: 32768,
-    });
+    return sent ? card("Thank you", [thanks, ...wrong].join("\n"), wrong.length ? COLOR_WARN : COLOR_OK) : card("Not yet", wrong.join("\n"), COLOR_WARN);
+}
+
+/** The panel's way in: the interaction is answered here. */
+async function request(i: ButtonInteraction | ModalSubmitInteraction, pictures: (() => Promise<Buffer>)[], from: string, kind: Kind = "banner") {
+    const wait = cooldown(i.user.id);
+    if (wait) return void await i.reply(card("One moment", `Try again in ${wait} seconds.`, COLOR_WARN, [], true));
+    await i.deferReply({ flags: 64 });
+    const answer = await submit(i.client, i.user, pictures, from, kind);
+    await i.editReply({ components: answer.components, flags: 32768 });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Sent from inside PhoeCord: a direct message from the person's own account. Discord names its author, so no user id a
+// client says is trusted. The text is made by crates/phoecord-plugins/src/usrbg_send.rs.
+
+const FROM_CLIENT = /^\[PhoeCord\] (set|remove) (banner|background)$/;
+
+export function readClientMarker(content: string): { verb: "set" | "remove"; kind: Kind } | undefined {
+    const m = FROM_CLIENT.exec(content);
+    return m ? { verb: m[1] as "set" | "remove", kind: m[2] === "background" ? "profile" : "banner" } : undefined;
+}
+
+/** A direct message to the bot. Anything but PhoeCord's marker is left alone. */
+export async function handleBannerDm(m: Message): Promise<boolean> {
+    if (m.channel.type !== ChannelType.DM || m.author.bot) return false;
+    const said = readClientMarker(m.content);
+    if (!said) return false;
+    const answer = async (body: ReturnType<typeof card>) => {
+        await m.reply(body).catch(err => console.error("banners: the direct message not answered:", err));
+    };
+    if (said.verb === "remove") {
+        const had = getWorn(said.kind, m.author.id);
+        if (had) takeOff(had, said.kind);
+        const waiting = getBannerRequests(m.author.id).filter(r => (r.kind ?? "banner") === said.kind);
+        for (const r of waiting) {
+            removeBannerRequest(r.user_id, r.hash);
+            await drop(m.client, r, "Taken back");
+        }
+        await answer(had || waiting.length
+            ? card("Removed", `Your ${called(said.kind)} is off${waiting.length ? ", and the one that waited is taken back" : ""}. The change is seen within a few minutes. The gallery stays as it is: take it out with **Remove** in <#${config.channels.banners}>.`, COLOR_OK)
+            : card("Nothing to remove", `You have no PhoeCord ${called(said.kind)}.`, COLOR_WARN));
+        return true;
+    }
+    if (getBan(m.author.id)) {
+        await answer(card("You can't do this", "A moderator has blocked you from writing to the team.", COLOR_BAD));
+        return true;
+    }
+    const file = m.attachments.first();
+    if (!file || m.attachments.size > 1) {
+        await answer(card("One picture", "Send one picture at a time.", COLOR_WARN));
+        return true;
+    }
+    const wait = cooldown(m.author.id);
+    if (wait) {
+        await answer(card("One moment", `Try again in ${wait} seconds.`, COLOR_WARN));
+        return true;
+    }
+    await answer(await submit(m.client, m.author, [() => {
+        if (file.size > MAX_BYTES) throw new Problem(`The file is ${(file.size / 1_000_000).toFixed(1)} MB, and ${MAX_BYTES / 1_000_000} MB is the most.`);
+        return download(file.url, MAX_BYTES);
+    }], "sent from PhoeCord", said.kind));
+    return true;
 }
 
 /** Puts a picture of the gallery on a person's profile. The one that was there stays in the gallery, if it is there. */

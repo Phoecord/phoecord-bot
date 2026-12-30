@@ -1,6 +1,6 @@
-import { ActivityType, Client, GatewayIntentBits, MessageFlags } from "discord.js";
+import { ActivityType, Client, GatewayIntentBits, MessageFlags, Partials } from "discord.js";
 import { handleBadges, startBadges } from "./badges.js";
-import { handleBanners, startBanners } from "./banners.js";
+import { handleBannerDm, handleBanners, startBanners } from "./banners.js";
 import { handleCatalog, startCatalog } from "./catalog.js";
 import { handleCommand, registerCommands } from "./commands.js";
 import { config } from "./config.js";
@@ -8,7 +8,8 @@ import { handleModmail } from "./modmail.js";
 import { updatePanels } from "./panels.js";
 import { startReleaseWatcher } from "./releases.js";
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+// Direct messages: a banner sent from inside PhoeCord. A DM channel is not cached, so it needs the partial.
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.DirectMessages], partials: [Partials.Channel] });
 
 client.once("clientReady", async c => {
     console.log(`logged in as ${c.user.tag}`);
@@ -19,6 +20,14 @@ client.once("clientReady", async c => {
     startBadges(c);
     startBanners(c);
     startCatalog(c);
+});
+
+client.on("messageCreate", async m => {
+    try {
+        await handleBannerDm(m);
+    } catch (err) {
+        console.error("direct message failed:", err);
+    }
 });
 
 client.on("interactionCreate", async i => {
