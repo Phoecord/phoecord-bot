@@ -179,7 +179,7 @@ test("a decision comes with its reason to the team's thread and to the plugin's 
             assert.ok(t.archived);
         }
         assert.match(saidIn(forum), /<@5>/);
-        assert.deepEqual(forum.said[0].allowedMentions, { parse: [], users: ["5"] });
+        assert.deepEqual(forum.said[0].allowedMentions, { parse: [] }, "nobody is pinged in the forum");
         assert.deepEqual(forum.tags, [config.catalog.tags.plugin, config.catalog.tags.refused]);
         await decide(client);
         assert.equal(forum.said.length, 1, "said once");
