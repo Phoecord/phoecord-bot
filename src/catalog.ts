@@ -258,7 +258,6 @@ async function callReviewers(client: Client, found: Found[], pull: Pull, from: s
         text(clip(found.map(describe).join("\n"), 3000)),
     );
     if (risky.length) c.addTextDisplayComponents(text(`**Read this one closely:** ${risky.map(r => `it ${MEANING[r]}`).join(", ")}.`));
-    c.addTextDisplayComponents(text(config.catalog.reviewers.map(r => `<@${r}>`).join(" ")));
     c.addActionRowComponents(row(
         new ButtonBuilder().setCustomId(Id.Yes + pull.number).setStyle(ButtonStyle.Success).setLabel("Yes"),
         new ButtonBuilder().setCustomId(Id.No + pull.number).setStyle(ButtonStyle.Danger).setLabel("No"),
@@ -276,7 +275,7 @@ async function tellTeam(client: Client, title: string, c: ReturnType<typeof cont
         console.error("catalog: I can't write in the reviews channel");
         return null;
     }
-    return await ch.send({ ...v2(c), allowedMentions: { parse: [], users: [...config.catalog.reviewers] } })
+    return await ch.send({ ...v2(c), allowedMentions: { parse: [] } })
         .then(m => m.startThread({ name: clean(title, 100), autoArchiveDuration: 10080 }))
         .then(t => t.id)
         .catch(err => {
@@ -366,7 +365,6 @@ ${owner ? `@${owner}: this` : "This"} was asked through PhoeCord's Discord, whic
             text("## An author wants a plugin built in"),
             text(`From <@${i.user.id}>`),
             text(describe({ entry: e, fetch: [] })),
-            text(config.catalog.reviewers.map(r => `<@${r}>`).join(" ")),
         );
         c.addActionRowComponents(row(linkButton("Issue", issue.html_url), linkButton("Source", e.repo)));
         addBuiltinRequest(id, i.user.id, issue.html_url, await tellTeam(i.client, `Built-in: ${e.id}`, c));
@@ -539,19 +537,18 @@ export function post(e: Entry & Partial<Listed>, sender: string | null, state: E
     separator(c);
     c.addTextDisplayComponents(text(`**What it asks for**\n${rightsOf(e)}`));
     separator(c);
-    const people = [...new Set([...(sender ? [sender] : []), ...config.catalog.reviewers])];
+    // Nobody is called in a post (Nanda, 2026-12-31): the team sees the review card, the sender the answer.
     c.addTextDisplayComponents(
         text(state === "listed"
             ? `**Install:** the **Catalog** page of PhoeCord, or \`phoecord install ${e.id}\`.\nQuestions and bugs of this plugin go right here.`
             : "It gets into the catalog after somebody of the team has read its code. The answer comes here."),
-        text(`-# ${people.map(u => `<@${u}>`).join(" ")}`),
     );
     c.addActionRowComponents(row(
         linkButton("Source", e.repo),
         ...(state === "listed" && e.download ? [linkButton("Download", e.download)] : []),
         linkButton("The catalog", REPO_URL),
     ));
-    return { ...v2(c), allowedMentions: { parse: [] as never[], users: people } };
+    return { ...v2(c), allowedMentions: { parse: [] as never[] } };
 }
 
 const tagsOf = (state: State) => [config.catalog.tags.plugin, config.catalog.tags[state]];
@@ -601,7 +598,9 @@ async function say(client: Client, threadId: string | null, body: ReturnType<typ
     try {
         const thread = await threadOf(client, threadId);
         if (!thread) return;
-        await thread.send({ ...body, allowedMentions: { parse: [], users: people } });
+        // Nobody is pinged in the plugin forum (Nanda, 2026-12-31); `people` stay written, not called.
+        void people;
+        await thread.send({ ...body, allowedMentions: { parse: [] } });
         if (close) await thread.setArchived(true);
     } catch (err) {
         console.error("catalog: nothing written in a thread:", err);
